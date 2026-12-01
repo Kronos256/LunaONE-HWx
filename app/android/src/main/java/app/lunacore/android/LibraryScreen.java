@@ -16,6 +16,7 @@ import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -276,6 +277,39 @@ final class LibraryScreen extends FrameLayout {
             strip.setClipToPadding(false);
             strip.setHorizontalScrollBarEnabled(false);
             strip.setFocusable(false);
+            // Pulling the row past its last cover shows the next ten games,
+            // past its first one the previous ten: the natural touch gesture.
+            strip.setOnTouchListener(new View.OnTouchListener() {
+                private float lastX, pulled;
+                private boolean turned;
+                @Override public boolean onTouch(View view, MotionEvent event) {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN -> {
+                            lastX = event.getX();
+                            pulled = 0;
+                            turned = false;
+                        }
+                        case MotionEvent.ACTION_MOVE -> {
+                            float dx = event.getX() - lastX;
+                            lastX = event.getX();
+                            boolean atEnd = dx < 0 && !strip.canScrollHorizontally(1);
+                            boolean atStart = dx > 0 && !strip.canScrollHorizontally(-1);
+                            if (turned || (!atEnd && !atStart)) {
+                                pulled = 0;
+                                break;
+                            }
+                            pulled += Math.abs(dx);
+                            if (pulled < px(140)) break;
+                            turned = true;
+                            int count = content.games.size();
+                            if (atEnd && first + PAGE_SIZE < count) post(() -> turnPage(1));
+                            else if (atStart && first > 0) post(() -> turnPage(-1));
+                        }
+                        default -> { }
+                    }
+                    return false;
+                }
+            });
             place(this, strip, 0, y, width, rowHeight, true);
             track.setGravity(Gravity.CENTER_VERTICAL);
             track.setClipChildren(false);
@@ -365,18 +399,28 @@ final class LibraryScreen extends FrameLayout {
         if (count > PAGE_SIZE) {
             int pages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
             int page = first / PAGE_SIZE;
+            // Ten games at a time: these buttons say so and bring the previous
+            // or next ten. At either end the button stays, dimmed, in its place.
+            int following = Math.min(PAGE_SIZE, Math.max(0, count - (first + PAGE_SIZE)));
+            String previous = t("{} précédents").replace("{}", Integer.toString(PAGE_SIZE));
+            String next = t("{} suivants").replace("{}", Integer.toString(following > 0 ? following : PAGE_SIZE));
             float x = left + (narrow ? 176 : 244);
-            Button before = pill("‹", false, () -> turnPage(-1));
-            before.setContentDescription(t("Page précédente"));
-            place(this, before, x, controlsY + 4, 42, 44, true);
-            before.setVisibility(page > 0 ? VISIBLE : INVISIBLE);
+            float button = narrow ? 70 : 200, gap = narrow ? 2 : 8, middle = narrow ? 46 : 72;
+            Button before = pill(narrow ? "‹ " + PAGE_SIZE : "‹  " + previous, false, () -> turnPage(-1));
+            before.setContentDescription(previous);
+            place(this, before, x, controlsY, button, 52, true);
+            before.setEnabled(page > 0);
+            before.setAlpha(page > 0 ? 1f : 0.45f);
             TextView index = label((page + 1) + " / " + pages, 15, SECONDARY, true);
             index.setGravity(Gravity.CENTER);
-            place(this, index, x + 46, controlsY + 4, 62, 44, true);
-            Button after = pill("›", false, () -> turnPage(1));
-            after.setContentDescription(t("Page suivante"));
-            place(this, after, x + 112, controlsY + 4, 42, 44, true);
-            after.setVisibility(page + 1 < pages ? VISIBLE : INVISIBLE);
+            place(this, index, x + button + gap, controlsY, middle, 52, true);
+            Button after = pill(narrow ? (following > 0 ? following : PAGE_SIZE) + " ›" : next + "  ›", false, () -> turnPage(1));
+            after.setContentDescription(next);
+            place(this, after, x + button + gap + middle + gap, controlsY, button, 52, true);
+            after.setEnabled(page + 1 < pages);
+            after.setAlpha(page + 1 < pages ? 1f : 0.45f);
+            if (page == 0) controls.remove(before);
+            if (page + 1 >= pages) controls.remove(after);
         }
         for (int i = 0; i < covers.size(); i++) {
             FrameLayout cover = covers.get(i);

@@ -13,6 +13,8 @@ namespace lunanx
 inline constexpr std::array PlaybackHeights{720, 1080, 1440, 2160};
 inline constexpr std::array PlaybackBitrates{5, 10, 15, 20, 25};
 inline constexpr std::array PlaybackFrameRates{30, 60};
+// Opacity of the on-screen controller, in percent.
+inline constexpr std::array TouchOpacities{5, 10, 20, 40, 60, 80, 100};
 
 enum class PlaybackDecoder { Automatic, Hardware, Software };
 // Spatial picture filter of LunaNX and NxNow: smooths low-contrast compression
@@ -59,6 +61,10 @@ struct PlaybackPreferences
     bool invert_left_y = false;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
+    // iPhone, iPad and Android: the on-screen controller during a game. Off,
+    // nothing of it shows, not even its show/hide button.
+    bool touch_controls = true;
+    int touch_opacity = 60;
     bool diagnostics = false;
     bool simple_library = false;
     std::string region = "Auto";
@@ -115,9 +121,10 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings);
 PlaybackPreferences LoadPlaybackPreferences();
 bool SavePlaybackPreferences(const PlaybackPreferences& settings);
 input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
-// The decoder, picture filter and full-screen rows are listed only by the
-// players that honour them.
+// The decoder, picture filter, full-screen and on-screen controller rows are
+// listed only by the players that honour them.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
-                                            bool filter_choice = false, bool fullscreen_choice = false);
+                                            bool filter_choice = false, bool fullscreen_choice = false,
+                                            bool touch_choice = false);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

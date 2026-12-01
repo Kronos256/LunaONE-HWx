@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-7c4dff"></a>
-  <img alt="Version 0.5" src="https://img.shields.io/badge/version-0.5-aa88ff">
+  <img alt="Version 1.0" src="https://img.shields.io/badge/version-1.0-aa88ff">
   <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-5b3fd6">
 </p>
 
@@ -20,7 +20,30 @@
 
 ## Download
 
-Get **[LunaONE V0.5](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
+Get **[LunaONE V1.0](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
+
+## New in V1.0: the virtual gamepad
+
+**Play on your phone or tablet without a Bluetooth controller.** On iPhone, iPad and Android, a virtual gamepad appears over the game, laid out like an Xbox controller:
+- two analog sticks;
+- the D-pad and A B X Y;
+- LB, RB, LT and RT;
+- the stick buttons;
+- View and Menu.
+
+Several fingers work at once: walk with the left stick while you aim with the right one and fire with RT.
+
+- **Portrait or landscape.** The controls rearrange themselves so that no two buttons touch, whether you hold the phone upright or on its side.
+- **As discreet as you like.** A small button at the top shows or hides the gamepad during the game. Its opacity goes from 5 % to 100 % in **Settings › Controller**, where you can also turn it off entirely.
+- **Your controller first.** Connect a real controller and the virtual gamepad steps aside; it comes back when you disconnect it.
+
+<p align="center">
+  <img src="docs/images/iphone-portrait-gamepad.jpg" width="23%" alt="The virtual gamepad on an iPhone held upright, under a racing game">
+  <img src="docs/images/iphone-landscape-gamepad.jpg" width="75%" alt="The virtual gamepad over a racing game on an iPhone held on its side">
+</p>
+<p align="center"><sub>The virtual gamepad on iPhone, upright and on its side.</sub></p>
+
+V1.0 also brings the library screen of Google TV to the iPhone and iPad, sign-in included, and shows the catalog ten games at a time with clear "Previous 10" and "Next 10" buttons.
 
 ## What is LunaONE?
 
@@ -35,20 +58,32 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 ## Screenshots
 
 <p align="center">
+  <img src="docs/images/iphone-library.jpg" width="49%" alt="The LunaONE library on an iPhone: the Top 10 with large covers">
+  <img src="docs/images/iphone-search.jpg" width="49%" alt="Searching the Luna catalog on an iPhone">
+</p>
+<p align="center"><sub>The library on iPhone: the Top 10 and the search, as on Google TV.</sub></p>
+
+<p align="center">
+  <img src="docs/images/iphone-launch-gamepad.jpg" width="80%" alt="A game launching on an iPhone, with the virtual gamepad already in place">
+</p>
+<p align="center"><sub>Launching a game on iPhone: the virtual gamepad is ready before the picture arrives.</sub></p>
+
+<p align="center">
   <img src="docs/images/freebsd-indiana-jones.jpg" width="49%" alt="LunaONE on FreeBSD: the library and Indiana Jones and the Great Circle streaming in 1080p at 60 FPS">
   <img src="docs/images/android-auto-wrc.jpg" width="49%" alt="LunaONE on the screen of a car with Android Auto, launching WRC Generations">
 </p>
 <p align="center"><sub>Left: FreeBSD, Indiana Jones and the Great Circle in 1080p at 60 FPS over a wired network. Right: Android Auto in a car, WRC Generations.</sub></p>
 
 <p align="center">
-  <img src="docs/images/sign-in-linux.jpg" width="80%" alt="The LunaONE sign-in screen: the account country and the three sign-in steps">
+  <img src="docs/images/sign-in.jpg" width="80%" alt="The LunaONE sign-in screen in the library's frame: the menu, the account country and the three sign-in steps">
 </p>
-<p align="center"><sub>The sign-in screen, the same on every platform.</sub></p>
+<p align="center"><sub>The sign-in screen, in the library's frame, the same on every platform.</sub></p>
 
 ## Features
 
+- **A virtual gamepad on touch screens** (new in V1.0): play on iPhone, iPad and Android without a Bluetooth controller, in portrait or landscape, with adjustable opacity.
 - **Sign in without typing a password.** Scan the QR code, confirm the code on Amazon's official page, and you're in. The sign-in screen fits every screen, from a phone held upright to a TV that crops the edges of the picture.
-- **The whole Luna catalog.** Top 10, Recently Played, All Games and search, with large cover art. Games that are not in your plan are clearly marked.
+- **The whole Luna catalog.** Top 10, Recently Played, All Games and search, with large cover art, ten games at a time with "Previous 10" and "Next 10" (or pull the row of covers past its end). Games that are not in your plan are clearly marked.
 - **Smooth streaming up to 1080p at 60 FPS**, with a quality profile for every connection:
 
   | Profile | H.264 profile offered | Picture | Best for |
@@ -62,9 +97,9 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 
 - **Made for controllers.** Xbox, PlayStation, Nintendo and 8BitDo controllers, wired over USB or wireless over Bluetooth, with the button names of the controller in your hands. Swap A/B, swap X/Y and invert the left stick, in the menus and in game.
 - **Handy shortcuts.** L3 + R3 + R1 leaves a game. L1 + L2 + R1 + R2 opens the on-screen keyboard for search. L3 + R3 shows the technical overlay.
-- **Keyboard and mouse in game** on macOS, Windows, Linux and FreeBSD, as on Luna's website: keys, clicks, wheel and mouse movements go to the game. Games that capture the mouse, such as first-person games, get a hidden mouse that never leaves the window. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) leaves the game and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse; a click in the picture captures it again. A connected controller takes priority: while one is plugged in, the game gets only the controller. The keyboard, mouse and TV remote also drive the library.
+- **Keyboard and mouse in game** on macOS, Windows, Linux and FreeBSD, as on Luna's website: keys, clicks, wheel and mouse movements go to the game. Games that capture the mouse, such as first-person games, get a hidden mouse that never leaves the window. The arrow keys move too: each one also presses the key at its W, A, S or D place (Z, Q, S, D on a French keyboard), since many PC games move only with those. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) or **Space + Esc** leaves the game, and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse; a click in the picture captures it again. A connected controller takes priority: while one is plugged in, the game gets only the controller. The keyboard, mouse and TV remote also drive the library.
 - **Borderless full screen** on desktop (F11, Alt + Enter on Windows, Control + Command + F on Mac, or the title bar's maximize button, like the Mac's green button; in the library and on the launch screen, Esc returns to the window).
-- **Updates in one click.** In **Settings › About**, select the version or **Check for updates**. On macOS, Windows, Linux and FreeBSD, LunaONE downloads the new version from GitHub, checks its SHA-256, installs it and restarts. On Android and Google TV it opens the system installer. On iPhone and iPad, install the new IPA with AltStore or Sideloadly.
+- **Updates in one click.** In **Settings › About**, select the version or **Check for updates**. On macOS, Windows, Linux and FreeBSD, LunaONE downloads the new version from GitHub, checks its SHA-256, installs it and restarts. On Android and Google TV, since V1.0, it downloads the new version itself and opens the system installer, with no detour through GitHub (install V1.0 by hand once if you have 0.4 or 0.5). On iPhone and iPad, install the new IPA with AltStore or Sideloadly.
 - **11 interface languages**: English, French, German, Spanish, Italian, Portuguese, Russian, Chinese, Polish, Dutch and Swedish.
 - **Private by design.** No LunaONE server and no telemetry (see [Privacy](#privacy)).
 
@@ -76,8 +111,8 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 | Windows 10/11 (x64 and ARM64) | Direct2D, DirectWrite | Media Foundation | waveOut | SDL2 |
 | Linux | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2 |
 | FreeBSD 14.4+ and 15 (amd64 and ARM64) | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2 |
-| iPhone and iPad (iOS / iPadOS 17+) | UIKit | VideoToolbox | Audio Queue | GameController |
-| Android 8+ and Google TV | Android views | MediaCodec | AAudio | Android gamepads |
+| iPhone and iPad (iOS / iPadOS 17+) | Core Graphics (shared library screen), UIKit | VideoToolbox | Audio Queue | GameController, virtual gamepad |
+| Android 8+ and Google TV | Android views | MediaCodec | AAudio | Android gamepads, virtual gamepad on touch screens |
 | Apple Watch (watchOS 10+) | SwiftUI | Mirrored from the iPhone | — | A, B, Digital Crown |
 
 macOS is the reference client. The other platforms share the same engine and are in active testing. On Apple Watch, the game runs on the paired iPhone and its picture is mirrored on the wrist ([how it works](docs/IPADOS.md#apple-watch-mirror)).
@@ -100,9 +135,13 @@ The LunaONE APK runs on Android 8+ phones and tablets, on Google TV with the TV 
 
 Install the LunaONE IPA with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) and your own Apple ID. An Apple Watch can mirror the game when you build the app from source.
 
+### Can I play on my phone without a controller?
+
+Yes. Since V1.0, LunaONE shows a virtual gamepad on iPhone, iPad and Android touch screens, in portrait and landscape. A small button at the top hides it, and **Settings › Controller** sets how transparent it is. A Bluetooth or USB controller still works and takes over as soon as it is connected.
+
 ### Can I use a keyboard and mouse?
 
-Yes, on macOS, Windows, Linux and FreeBSD, in the library and in game, as on Luna's website. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) leaves a game and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse. On iPhone, iPad, Android and Google TV, play with a controller.
+Yes, on macOS, Windows, Linux and FreeBSD, in the library and in game, as on Luna's website. The arrow keys move like W, A, S and D (or Z, Q, S, D). Space + Esc or Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) leaves a game, and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse. On iPhone, iPad and Android, play with a controller or the virtual gamepad; on Google TV, with a controller.
 
 ### Is LunaONE official? Do I need a Luna subscription?
 
@@ -124,7 +163,7 @@ flowchart LR
 2. **Catalog.** The app reads the same Luna pages as the official clients, follows their linked collections to build the complete catalog, and checks which games your plan includes.
 3. **Session.** When you press Play, LunaONE measures the Luna regions, picks the nearest one and asks Luna for a game session with a WebRTC offer that describes what it can decode. It shows the launch progress while the cloud machine starts. You can cancel the launch at any time.
 4. **Streaming.** The video and audio arrive over WebRTC: ICE connectivity, DTLS-SRTP encryption ([libpeer](https://github.com/sepfy/libpeer), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libSRTP](https://github.com/cisco/libsrtp)), retransmission of lost packets and a jitter buffer. H.264 pictures go to the platform's hardware decoder, and Opus audio goes to the platform's low-latency output.
-5. **Input.** The controller is read every 2 ms and encoded in Luna's input format (Xbox layout), then sent over the WebRTC data channel. Your button options (swap A/B, swap X/Y, invert Y) are applied before sending. On computers, keys, mouse buttons, the wheel and mouse movements go over the same channel in the format of Luna's web client, and LunaONE captures the mouse when the game asks for it.
+5. **Input.** The controller, or the virtual gamepad on a touch screen, is read every 2 ms and encoded in Luna's input format (Xbox layout), then sent over the WebRTC data channel. Your button options (swap A/B, swap X/Y, invert Y) are applied before sending. On computers, keys, mouse buttons, the wheel and mouse movements go over the same channel in the format of Luna's web client, and LunaONE captures the mouse when the game asks for it.
 6. **Quality.** The app tells Luna the resolution, frame rate and bitrate range it wants. Luna's servers adapt the stream within that range to your connection.
 
 ### Source layout
@@ -134,9 +173,9 @@ flowchart LR
 | `app/src/luna` | Amazon sign-in, Luna API client, catalog, SDP |
 | `app/src/webrtc` | Game session and streaming engine |
 | `app/src/stream` | Audio buffering and video quality helpers |
-| `app/src/input` | Controller encoding and button names |
+| `app/src/input` | Controller encoding, button names, virtual gamepad |
 | `app/src/core` | Settings, quality profiles, translations, storage, logs |
-| `app/src/ui` | Library interface shared by Windows, Linux and FreeBSD, on-screen keyboard |
+| `app/src/ui` | Library interface shared by Windows, Linux, FreeBSD, iPhone and iPad, on-screen keyboard |
 | `app/apple`, `app/ipados` | macOS and iPhone/iPad apps |
 | `app/windows`, `app/linux` | Windows app, and the GTK app for Linux and FreeBSD |
 | `app/android` | Android and Google TV app |

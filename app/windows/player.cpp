@@ -392,7 +392,7 @@ class Player
             case WM_SYSKEYDOWN:
                 // F11 and Alt+Enter switch full screen. Before the game shows,
                 // Esc leaves full screen, and in a window ends the game; then
-                // every key goes to the game, but Ctrl+Alt+Shift+Q leaves it,
+                // every key goes to the game, but Ctrl+Alt+Shift+Q or Space + Esc leaves it,
                 // Ctrl+Alt+Shift+Z frees the mouse and Alt+F4 closes the window.
                 if (wparam == VK_F11 || (message == WM_SYSKEYDOWN && wparam == VK_RETURN))
                 {
@@ -478,7 +478,8 @@ class Player
         std::string key;
         lunanx::input::KeyLocation location;
         if (!LunaKey(vk, lparam, key, location)) return false;
-        session_.SendKey(key, location, down);
+        // Space + Escape leaves the game, as Ctrl+Alt+Shift+Q does.
+        if (session_.SendKey(key, location, down)) Finish();
         return true;
     }
 
@@ -611,6 +612,7 @@ class Player
         {
             if (!video_->Ready())
                 return;
+            session_.SetArrowMovementKeys(ArrowMovementKeys());
             session_.Start();
             started_ = true;
             began_ = now;

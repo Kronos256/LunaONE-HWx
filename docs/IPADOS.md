@@ -1,6 +1,6 @@
 # LunaONE on iPhone and iPad
 
-LunaONE for iPhone and iPad uses UIKit for sign-in, the catalog and playback. The same C++ engine handles the device-code flow, Luna catalog and jobs, WebRTC, and controller encoding. The iPad build uses an ephemeral URLSession for HTTPS and the Apple SDK's TLS trust store. The video, audio and Extended Gamepad adapters are shared with macOS.
+LunaONE for iPhone and iPad shows the same sign-in and library screen as Google TV, Windows, Linux and the Mac. That screen is `ui/library_scene`, drawn with Core Graphics by `app/ipados/scene_controller.mm` and sized to fit the window. Playback uses UIKit. The same C++ engine handles the device-code flow, Luna catalog and jobs, WebRTC, and controller encoding. The iPad build uses an ephemeral URLSession for HTTPS and the Apple SDK's TLS trust store. The video, audio and Extended Gamepad adapters are shared with macOS.
 
 The iPad registers as its own Amazon device. The session file lives in the app's private Application Support directory, which is excluded from backups.
 
@@ -49,7 +49,11 @@ Run the `LunaONE-iOS` scheme on the iPhone: the watch app installs with it on th
 
 ## Test a game
 
-Select your Amazon market and create a code. Scan the QR code from another device or use the Amazon button on the same device, then enter the displayed code. The sign-in screen uses the Mac's dark violet design. On an iPad, or an iPhone on its side, the form and the steps (then the code) sit side by side; on an iPhone held upright they are stacked, and the page scrolls when it is taller than the screen. Select a title in the catalog to start the native stream. Pair a Bluetooth gamepad from iPad settings to control the game. Use the close button to return to the catalog. The Xcode console reports picture and input counts when playback ends.
+Select your Amazon market and create a code. Scan the QR code from another device or use the Amazon button on the same device, then enter the displayed code. The screen is drawn for landscape: an iPhone stays on its side, and an iPad turns freely, with the screen centred when it is upright. The content keeps clear of the iPhone's notch. The sign-in screen sits in the library's frame, as on Google TV. Tap a game to select it, then tap it again (or Play) to start the native stream. Drag the covers sideways to browse. The library shows ten games at a time:
+- "10 suivants" and "10 précédents" bring the next or previous ten;
+- pulling the row past its last cover does the same. The search opens with an on-screen keyboard. A hardware keyboard and a controller also drive the screen.
+
+During a game without a controller, an on-screen controller is laid out like an Xbox controller. It has two sticks, the D-pad, A B X Y, LB/RB/LT/RT, LS/RS, View and Menu. A small button at the top centre shows or hides it for the current game. Settings › Controller › "Manette tactile" turns it off entirely: then nothing of it shows, not even that button. On a phone held upright, View and Menu sit between the D-pad and A B X Y, so that no two controls touch. Settings › Controller sets its opacity, from 5 % to 100 %. The left stick's centre is where the thumb lands, and a short push already walks. A connected controller hides the on-screen one. Pair a Bluetooth gamepad from iPad settings to control the game. Use the close button to return to the catalog. The Xcode console reports picture and input counts when playback ends.
 
 ## LunaCore validation on 2026-11-19
 
@@ -97,3 +101,4 @@ Closing a game with × asks Luna to end that session or cancel that pending laun
 | RTP and RTCP header regression | All nine macOS CTest suites passed, including the canonical RTP and RTCP packet test. The same RTP fixture also compiled for iPadOS arm64. |
 | iPad transport update | The user confirmed that the black screen was resolved. Two sessions presented 810 and 3,630 frames, with no decoder errors and active VideoToolbox hardware decoding. The longest measured frame gaps were 922 ms and 1,001 ms. |
 | V0.3 sign-in screen | The iPhone and iPad app with the redesigned sign-in screen built for iOS 17 arm64 with Xcode. It has not been tried on a device or in a simulator yet. |
+| Shared library screen | In the iOS 26.5 simulator, the sign-in, library, search keyboard and settings screens fit an iPhone 13 Pro on its side and an iPad Air 11-inch, landscape and portrait. |

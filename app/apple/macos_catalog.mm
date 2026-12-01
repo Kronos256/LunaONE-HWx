@@ -42,11 +42,8 @@ constexpr std::uint32_t kBackground = 0xff100d1d, kText = 0xfffaf8ff, kSecondary
                         kRank = 0xff6f42ea, kQuiet = 0x8dd8cce8, kRing = 0x867d718e, kPill = 0xfff0eaff;
 // The focus fill of the settings rows.
 constexpr std::uint32_t kFocus = 0xff5640bb;
-// The sign-in screen in the library's night colours: frosted cards on the
-// logo's violet, violet buttons with a white ring on focus.
-constexpr std::uint32_t kLoginCard = 0x1fffffff, kLoginCardEdge = 0x40aa88ff, kLoginButton = 0xff6a4cff,
-                        kLoginButtonFocus = 0xff8466ff, kLoginSecondary = 0x1affffff,
-                        kLoginSecondaryFocus = 0x55aa88ff, kLoginOutline = 0x4dffffff;
+// The edge of the header's status pill, the sign-in panels and buttons.
+constexpr std::uint32_t kEdge = 0x668e80a6;
 constexpr std::size_t kPageSize = 10;
 const char* const kSections[] = {"Top 10", "Reprendre", "Tous les jeux", "Luna Premium"};
 
@@ -485,6 +482,10 @@ struct SettingsCategory
     LunaControl* _actions[4];
     LunaFlippedView* _track;
     CGFloat _trackOffset, _trackLength;
+    // How far the row was pulled past its first or last cover, and whether
+    // this swipe already turned the page.
+    CGFloat _overscroll;
+    BOOL _pageTurned;
     NSTextField *_title, *_offer, *_metadata, *_status, *_hints, *_system;
     // Sign-in screen.
     std::vector<LunaControl*> _loginControls;
@@ -902,7 +903,7 @@ struct SettingsCategory
     [self put:[self label:@"LunaONE" size:25 color:kText bold:YES] in:_content frame:[self x:96 y:21 w:143 h:46]];
     _system = [self label:@"" size:15 color:kText bold:NO];
     _system.alignment = NSTextAlignmentCenter;
-    [self shape:kShell radius:24 stroke:1 strokeColor:0x668e80a6 frame:[self x:_width - 638 y:20 w:372 h:48] in:_content];
+    [self shape:kShell radius:24 stroke:1 strokeColor:kEdge frame:[self x:_width - 638 y:20 w:372 h:48] in:_content];
     [self put:_system in:_content frame:[self x:_width - 630 y:20 w:356 h:48]];
     [self updateSystem];
 
@@ -1088,17 +1089,33 @@ struct SettingsCategory
     const std::size_t count = _shown.size();
     if (count > kPageSize)
     {
+        // Ten games at a time: these buttons say so and bring the previous or
+        // next ten. At either end the button stays, dimmed, in its place.
         const std::size_t pages = (count + kPageSize - 1) / kPageSize, page = _first / kPageSize;
+        const std::size_t following = std::min(kPageSize, count - std::min(count, _first + kPageSize));
         const CGFloat x = left + 244;
-        _actions[kPrevious] = [self pill:@"‹" primary:NO frame:[self x:x y:598 w:42 h:44]
+        NSString* previous = [@"‹  " stringByAppendingString:Text(lunanx::TrFormat("{} précédents", {std::to_string(kPageSize)}))];
+        NSString* next = [Text(lunanx::TrFormat("{} suivants", {std::to_string(following ? following : kPageSize)}))
+            stringByAppendingString:@"  ›"];
+        const auto dimmed = [&](NSRect frame, NSString* title) {
+            auto shape = [self shape:kShell radius:26 stroke:0 strokeColor:0 frame:frame in:_content];
+            shape.alphaValue = .45;
+            auto label = [self label:title size:17 color:kText bold:YES];
+            label.alignment = NSTextAlignmentCenter;
+            label.alphaValue = .45;
+            [self put:label in:shape frame:shape.bounds];
+        };
+        _actions[kPrevious] = [self pill:previous primary:NO frame:[self x:x y:594 w:200 h:52]
                                   action:^{ [weak focusAction:kPrevious]; [weak turnPage:-1]; }];
         _actions[kPrevious].hidden = page == 0;
+        if (page == 0) dimmed([self x:x y:594 w:200 h:52], previous);
         auto index = [self label:Text(std::to_string(page + 1) + " / " + std::to_string(pages)) size:15 color:kSecondary bold:YES];
         index.alignment = NSTextAlignmentCenter;
-        [self put:index in:_content frame:[self x:x + 46 y:598 w:62 h:44]];
-        _actions[kNext] = [self pill:@"›" primary:NO frame:[self x:x + 112 y:598 w:42 h:44]
+        [self put:index in:_content frame:[self x:x + 208 y:594 w:72 h:52]];
+        _actions[kNext] = [self pill:next primary:NO frame:[self x:x + 288 y:594 w:200 h:52]
                               action:^{ [weak focusAction:kNext]; [weak turnPage:1]; }];
         _actions[kNext].hidden = page + 1 >= pages;
+        if (page + 1 >= pages) dimmed([self x:x + 288 y:594 w:200 h:52], next);
     }
     [self refreshBusy];
 }
@@ -1318,61 +1335,19 @@ struct SettingsCategory
 
 #pragma mark - Sign-in screen
 
-// The sign-in screen's backdrop: the logo's violet deepening to the
-// library's night blue, with two soft glows.
-- (void)addLoginBackdrop
-{
-    NSView* backdrop = [[LunaFlippedView alloc] initWithFrame:_content.bounds];
-    backdrop.wantsLayer = YES;
-    CAGradientLayer* base = [CAGradientLayer layer];
-    base.frame = backdrop.bounds;
-    base.colors = @[(__bridge id)Argb(0xff3a1f9a).CGColor, (__bridge id)Argb(0xff1b1150).CGColor,
-                    (__bridge id)Argb(0xff0c0820).CGColor];
-    base.locations = @[@0, @.55, @1];
-    base.startPoint = CGPointMake(0, 0);
-    base.endPoint = CGPointMake(1, 1);
-    [backdrop.layer addSublayer:base];
-    const CGFloat aspect = backdrop.bounds.size.width / std::max<CGFloat>(1, backdrop.bounds.size.height);
-    const struct { CGPoint centre; CGFloat radius; std::uint32_t colour; } glows[] = {
-        {CGPointMake(.82, .18), .45, 0x707c4dff}, {CGPointMake(.08, .92), .4, 0x40b06bff}};
-    for (const auto& glow : glows)
-    {
-        CAGradientLayer* light = [CAGradientLayer layer];
-        light.type = kCAGradientLayerRadial;
-        light.frame = backdrop.bounds;
-        light.colors = @[(__bridge id)Argb(glow.colour).CGColor, (__bridge id)Argb(glow.colour & 0x00ffffff).CGColor];
-        light.startPoint = glow.centre;
-        light.endPoint = CGPointMake(glow.centre.x + glow.radius, glow.centre.y + glow.radius * aspect);
-        [backdrop.layer addSublayer:light];
-    }
-    [_content addSubview:backdrop];
-}
-
-// The form on the left and, on the right, the steps of the sign-in or the
-// code with its QR. The 1280 × 720 design scales to fit the window in both
-// directions and stays centred, so that it never leaves a TV's picture.
+// The sign-in in the library's frame, as on Google TV: the same header and
+// menu (Connexion selected, Réglages on the right), the section heading, then
+// two panels: the form on the left and, on the right, the steps of the
+// sign-in or the code with its QR. It uses the full width like the library.
 - (void)renderLogin
 {
-    _offsetX = std::max<CGFloat>(0, (_root.bounds.size.width - 1280 * _scale) / 2);
-    [self addLoginBackdrop];
-
-    auto logo = [[LunaImageView alloc] initWithFrame:[self x:88 y:56 w:72 h:72]];
-    logo.image = NSApp.applicationIconImage;
-    logo.layer.cornerRadius = 16 * _scale;
-    [_content addSubview:logo];
-    [self put:[self label:@"LunaONE" size:40 color:kText bold:YES] in:_content frame:[self x:176 y:56 w:440 h:46]];
-    [self put:[self label:Label("Connexion Amazon") size:18 color:kViolet bold:NO] in:_content
-        frame:[self x:178 y:102 w:440 h:26]];
-    [self paragraph:Label("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans.") size:17 color:kSecondary
-               bold:NO in:_content frame:[self x:88 y:148 w:480 h:48] centred:NO];
-
-    // The form, on a frosted card.
+    _offsetX = 0;
     __weak LunaCatalog* weak = self;
-    constexpr CGFloat kCardTop = 212, kFormX = 112, kFormWidth = 432;
-    const CGFloat cardHeight = _saved ? 22 + 3 * 56 + 2 * 12 + 22 : 22 + 34 + 3 * 56 + 2 * 12 + 22;
-    [self shape:kLoginCard radius:18 stroke:1 strokeColor:kLoginCardEdge frame:[self x:88 y:kCardTop w:480 h:cardHeight]
-             in:_content];
-    CGFloat y = kCardTop + 22;
+    // The form first: its buttons are the first focusable controls.
+    constexpr CGFloat kTop = 211, kFormX = 88, kFormWidth = 432;
+    const CGFloat formHeight = _saved ? 24 + 3 * 56 + 2 * 12 + 24 : 22 + 34 + 3 * 56 + 2 * 12 + 24;
+    [self shape:kShell radius:20 stroke:1 strokeColor:kEdge frame:[self x:64 y:kTop w:480 h:formHeight] in:_content];
+    CGFloat y = kTop + 24;
     if (_saved)
     {
         [self button:Label("Réessayer le chargement") primary:YES y:y action:^{ [weak connect]; } x:kFormX w:kFormWidth];
@@ -1381,8 +1356,8 @@ struct SettingsCategory
     else
     {
         [self put:[self label:Label("Pays du compte") size:16 color:kSecondary bold:NO] in:_content
-            frame:[self x:kFormX y:y w:kFormWidth h:26]];
-        y += 34;
+            frame:[self x:kFormX y:y - 2 w:kFormWidth h:26]];
+        y += 32;
         std::string market = _market;
         for (const auto& entry : AmazonMarkets())
             if (entry.code == _market) market = entry.native_name;
@@ -1391,68 +1366,125 @@ struct SettingsCategory
         [self button:Label("Créer un code") primary:YES y:y += 68 action:^{ [weak connect]; } x:kFormX w:kFormWidth];
     }
     [self button:Label("Réglages") primary:NO y:y += 68 action:^{ [weak showSettings:-1]; } x:kFormX w:kFormWidth];
+    _status = [self label:_message size:16 color:kSecondary bold:NO];
+    [self put:_status in:_content frame:[self x:64 y:kTop + formHeight + 12 w:480 h:28]];
+    // The cancel button is always the last focusable control.
+    auto cancel = [self button:Label("Annuler") primary:NO y:kTop + formHeight + 48 action:^{ [weak cancelJob]; }
+                             x:64 w:480];
+    cancel.hidden = !_busy;
 
-    // The right card.
-    auto panel = [self shape:kLoginCard radius:18 stroke:1 strokeColor:kLoginCardEdge frame:[self x:640 y:112 w:552 h:456]
+    // Header, as in the library: logo and name, clock and connection, then
+    // the menu with the sign-in selected and the settings on the right.
+    auto logo = [[LunaImageView alloc] initWithFrame:[self x:40 y:21 w:46 h:46]];
+    logo.image = NSApp.applicationIconImage;
+    [self paint:logo color:kShell radius:12 stroke:0 strokeColor:0];
+    logo.layer.masksToBounds = YES;
+    [_content addSubview:logo];
+    [self put:[self label:@"LunaONE" size:25 color:kText bold:YES] in:_content frame:[self x:96 y:21 w:143 h:46]];
+    _system = [self label:@"" size:15 color:kText bold:NO];
+    _system.alignment = NSTextAlignmentCenter;
+    [self shape:kShell radius:24 stroke:1 strokeColor:kEdge frame:[self x:_width - 638 y:20 w:372 h:48] in:_content];
+    [self put:_system in:_content frame:[self x:_width - 630 y:20 w:356 h:48]];
+    [self updateSystem];
+    [self loginMenu:@"account" text:Label("Connexion") selected:YES x:35 y:78 w:111 action:nil];
+    [self loginMenu:@"settings" text:Label("Réglages") selected:NO x:_width - 133 y:7 w:86 action:^{
+        LunaCatalog* catalog = weak;
+        if (catalog && !catalog->_busy) [catalog showSettings:-1];
+    }];
+
+    // Heading: violet accent, the section, then what LunaONE is.
+    [self shape:kViolet radius:2 stroke:0 strokeColor:0 frame:[self x:64 y:165 w:4 h:20] in:_content];
+    auto info = [[NSMutableAttributedString alloc] initWithString:Label("Connexion Amazon")
+        attributes:@{NSFontAttributeName: [self font:20 bold:YES], NSForegroundColorAttributeName: Argb(kText)}];
+    [info appendAttributedString:[[NSAttributedString alloc]
+        initWithString:[@"   " stringByAppendingString:Label("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans.")]
+            attributes:@{NSFontAttributeName: [self font:15 bold:NO], NSForegroundColorAttributeName: Argb(kSecondary)}]];
+    auto heading = [self label:@"" size:20 color:kText bold:YES];
+    heading.attributedStringValue = info;
+    [self put:heading in:_content frame:[self x:80 y:157 w:_width - 144 h:36]];
+
+    // The right panel: the steps, then the code and its QR.
+    const CGFloat left = 576, width = _width - left - 64, innerWidth = width - 56;
+    auto panel = [self shape:kShell radius:20 stroke:1 strokeColor:kEdge frame:[self x:left y:kTop w:width h:420]
                           in:_content];
     if (_code)
     {
-        [self paragraph:Label("Scanne le QR code et saisis le code Amazon.") size:18 color:kText bold:YES in:panel
-                  frame:[self local:28 y:24 w:496 h:50] centred:YES];
+        [self put:[self label:Label("Scanne le QR code et saisis le code Amazon.") size:18 color:kText bold:YES] in:panel
+            frame:[self local:28 y:22 w:innerWidth h:30]];
         // The QR keeps a white plate: phone cameras read it best that way.
-        auto plate = [self shape:0xffffffff radius:16 stroke:0 strokeColor:0
-                           frame:[self local:(552 - 212) / 2.0 y:84 w:212 h:212] in:panel];
+        auto plate = [self shape:0xffffffff radius:16 stroke:0 strokeColor:0 frame:[self local:28 y:72 w:212 h:212]
+                              in:panel];
         auto qr = [[LunaImageView alloc] initWithFrame:[self local:16 y:16 w:180 h:180]];
         qr.layer.contentsGravity = kCAGravityResizeAspect;
         qr.layer.magnificationFilter = kCAFilterNearest;
         qr.image = _qr;
         [plate addSubview:qr];
-        auto address = [self label:_codeAddress size:19 color:kViolet bold:NO];
-        address.alignment = NSTextAlignmentCenter;
-        [self put:address in:panel frame:[self local:28 y:314 w:496 h:30]];
+        const CGFloat textLeft = 28 + 212 + 32, textWidth = width - 28 - textLeft;
+        [self put:[self label:Label("Ou ouvre cette page :") size:15 color:kSecondary bold:NO] in:panel
+            frame:[self local:textLeft y:90 w:textWidth h:26]];
+        [self put:[self label:_codeAddress size:19 color:kViolet bold:NO] in:panel
+            frame:[self local:textLeft y:118 w:textWidth h:30]];
+        [self put:[self label:Label("Puis saisis ce code :") size:15 color:kSecondary bold:NO] in:panel
+            frame:[self local:textLeft y:172 w:textWidth h:26]];
         auto code = [self label:_code size:50 color:kText bold:YES];
         code.font = [NSFont monospacedSystemFontOfSize:50 * _scale weight:NSFontWeightBold];
-        code.alignment = NSTextAlignmentCenter;
-        [self put:code in:panel frame:[self local:28 y:350 w:496 h:72]];
+        [self put:code in:panel frame:[self local:textLeft y:200 w:textWidth h:72]];
     }
     else
     {
         [self put:[self label:Label("Comment se connecter") size:22 color:kText bold:YES] in:panel
-            frame:[self local:32 y:28 w:488 h:32]];
+            frame:[self local:28 y:22 w:innerWidth h:32]];
         const char* steps[] = {"Choisis le pays de ton compte Amazon, puis crée un code.",
                                "Scanne le QR code avec ton téléphone ou ouvre la page Amazon.",
                                "Saisis le code et confirme : ta bibliothèque Luna s’ouvre ici."};
         for (int i = 0; i < 3; ++i)
         {
-            const CGFloat top = 88 + i * 104;
-            auto badge = [self shape:kLoginButton radius:22 stroke:0 strokeColor:0 frame:[self local:32 y:top w:44 h:44]
-                                  in:panel];
+            const CGFloat top = 80 + i * 92;
+            auto badge = [self shape:kRank radius:22 stroke:0 strokeColor:0 frame:[self local:28 y:top w:44 h:44] in:panel];
             auto number = [self label:[NSString stringWithFormat:@"%d", i + 1] size:20 color:kText bold:YES];
             number.alignment = NSTextAlignmentCenter;
             [self put:number in:badge frame:badge.bounds];
             [self paragraph:Label(steps[i]) size:17 color:kSecondary bold:NO in:panel
-                      frame:[self local:96 y:top w:424 h:76] centred:NO];
+                      frame:[self local:92 y:top - 4 w:innerWidth - 64 h:60] centred:NO];
         }
-        [self paragraph:Label("Aucun mot de passe n’est saisi dans LunaONE.") size:15 color:kViolet bold:NO in:panel
-                  frame:[self local:32 y:404 w:488 h:30] centred:NO];
     }
+    [self put:[self label:Label("Aucun mot de passe n’est saisi dans LunaONE.") size:15 color:kViolet bold:NO] in:panel
+        frame:[self local:28 y:420 - 46 w:innerWidth h:28]];
 
-    y = kCardTop + cardHeight;
-    _status = [self label:_message size:16 color:kSecondary bold:NO];
-    [self put:_status in:_content frame:[self x:88 y:y + 12 w:480 h:28]];
-    // The cancel button is always the last focusable control.
-    auto cancel = [self button:Label("Annuler") primary:NO y:y + 48 action:^{ [weak cancelJob]; } x:88 w:480];
-    cancel.hidden = !_busy;
+    // Footer: navigation hints for the device in use, version.
     _hints = [self label:@"" size:13 color:kSecondary bold:NO];
-    [self put:_hints in:_content frame:[self x:88 y:682 w:900 h:30]];
+    [self put:_hints in:_content frame:[self x:64 y:682 w:std::max<CGFloat>(200, _width - 260) h:30]];
+    auto version = [self label:Text(lunanx::VersionLabel()) size:13 color:kText bold:NO];
+    version.alignment = NSTextAlignmentRight;
+    [self put:version in:_content frame:[self x:_width - 165 y:682 w:130 h:30]];
     if (_loginFocus >= _loginControls.size()) _loginFocus = 0;
     [self refreshBusy];
     [self refreshFocus];
-    // The settings and panels drawn next use the full width.
-    _offsetX = 0;
 }
 
-// Sign-in buttons: primary in violet, secondary frosted, a white or violet ring on focus.
+// An item of the sign-in's menu: a disc with its icon and caption, as in the
+// library's header. It is clicked, not focused: the controller and keyboard
+// reach the same actions through the form.
+- (void)loginMenu:(NSString*)icon text:(NSString*)text selected:(BOOL)selected x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w
+           action:(void (^)(void))action
+{
+    const CGFloat diameter = 47;
+    NSView* box = action ? [self control:[self x:x y:y w:w h:diameter + 25] in:_content clicked:^(NSInteger) { action(); }]
+                         : [[LunaFlippedView alloc] initWithFrame:[self x:x y:y w:w h:diameter + 25]];
+    if (!action) [_content addSubview:box];
+    auto disc = [self shape:kShell radius:diameter / 2 stroke:selected ? 2 : 1 strokeColor:selected ? kViolet : kRing
+                      frame:[self local:(w - diameter) / 2 y:0 w:diameter h:diameter] in:box];
+    auto glyph = [[LunaIcon alloc] initWithFrame:[self local:diameter / 4 y:diameter / 4 w:diameter / 2 h:diameter / 2]];
+    glyph.type = icon;
+    glyph.color = Argb(kText);
+    [disc addSubview:glyph];
+    auto caption = [self label:text size:14 color:selected ? kViolet : kText bold:YES];
+    caption.alignment = NSTextAlignmentCenter;
+    [self put:caption in:box frame:[self local:0 y:diameter + 3 w:w h:21]];
+}
+
+// Sign-in buttons in the library's style: light like Jouer for the main one,
+// dark otherwise, with a violet ring on focus.
 - (LunaControl*)button:(NSString*)title primary:(BOOL)primary y:(CGFloat)y action:(void (^)(void))action
 {
     return [self button:title primary:primary y:y action:action x:88 w:480];
@@ -1470,15 +1502,13 @@ struct SettingsCategory
         [catalog refreshFocus];
         action();
     }];
-    auto label = [self label:title size:19 color:kText bold:YES];
+    auto label = [self label:title size:19 color:primary ? kInk : kText bold:YES];
     label.alignment = NSTextAlignmentCenter;
     [self put:label in:button frame:button.bounds];
     __weak LunaControl* weakButton = button;
     button.decorate = ^(BOOL focused) {
-        [weak paint:weakButton
-                 color:primary ? (focused ? kLoginButtonFocus : kLoginButton) : (focused ? kLoginSecondaryFocus : kLoginSecondary)
-                radius:12 stroke:focused ? 3 : (primary ? 0 : 1)
-           strokeColor:focused ? (primary ? 0xffffffff : kViolet) : kLoginOutline];
+        [weak paint:weakButton color:primary ? kPill : (focused ? 0xff3a2c66 : kShell) radius:28
+             stroke:focused ? 3 : (primary ? 0 : 1) strokeColor:focused ? kViolet : kEdge];
     };
     button.decorate(NO);
     _loginControls.push_back(button);
@@ -1960,7 +1990,7 @@ struct SettingsCategory
                              lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}),
                              lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}),
                              lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
-                                              {"⌃⌥⇧Q", "⌃⌥⇧Z"})})
+                                              {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"})})
     {
         SettingsEntry entry;
         entry.kind = 3;
@@ -2745,7 +2775,33 @@ struct SettingsCategory
     const CGFloat delta = std::abs(event.scrollingDeltaX) > std::abs(event.scrollingDeltaY) ? event.scrollingDeltaX
                                                                                          : event.scrollingDeltaY;
     const CGFloat points = (event.hasPreciseScrollingDeltas ? delta : delta * 24) / _scale;
-    [self setTrackOffset:_trackOffset - points animated:NO];
+    // Pulling the row past its last cover shows the next ten games, past its
+    // first one the previous ten. A trackpad swipe turns one page at most,
+    // and its momentum never turns one.
+    if (event.phase == NSEventPhaseBegan)
+    {
+        _overscroll = 0;
+        _pageTurned = NO;
+    }
+    const bool gesture = event.phase != NSEventPhaseNone || event.momentumPhase != NSEventPhaseNone;
+    const CGFloat end = std::max<CGFloat>(0, _trackLength - (_simple ? 280 : _width));
+    const CGFloat target = _trackOffset - points;
+    const bool pastEnd = target > end + .5, beforeStart = target < -.5;
+    if ((pastEnd || beforeStart) && event.momentumPhase == NSEventPhaseNone && !(gesture && _pageTurned))
+    {
+        _overscroll += std::abs(points);
+        if (_overscroll >= 140)
+        {
+            _overscroll = 0;
+            _pageTurned = gesture;
+            if (pastEnd) [self turnPage:1];
+            else if (_first > 0) [self turnPage:-1];
+            return;
+        }
+    }
+    else if (!pastEnd && !beforeStart)
+        _overscroll = 0;
+    [self setTrackOffset:target animated:NO];
 }
 
 - (void)navigate:(Move)move

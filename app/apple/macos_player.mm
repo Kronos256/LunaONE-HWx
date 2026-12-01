@@ -220,7 +220,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         exitHint.textColor = [NSColor colorWithSRGBRed:.78 green:.74 blue:.83 alpha:1];
         auto keyboardHint = [NSTextField labelWithString:
             [NSString stringWithUTF8String:lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
-                {"⌃⌥⇧Q", "⌃⌥⇧Z"}).c_str()] ?: @""];
+                {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"}).c_str()] ?: @""];
         keyboardHint.textColor = exitHint.textColor;
         auto launch = [NSStackView stackViewWithViews:@[cover, gameName, launchText, progress, exitHint, keyboardHint]];
         launch.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -453,7 +453,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         // Keyboard and mouse go to the game once it shows, as on Luna's web
         // client. LunaONE keeps ⌃⌘F or F11 (full screen), ⌘W (close), the
-        // other ⌘ shortcuts, ⌃⌥⇧Q (leave the game) and ⌃⌥⇧Z (free the mouse).
+        // other ⌘ shortcuts, ⌃⌥⇧Q or Space + Esc (leave the game) and ⌃⌥⇧Z
+        // (free the mouse). Arrows also hold the W, A, S or D key of their place.
         // Before the first picture, Esc still leaves full screen.
         window.acceptsMouseMovedEvents = YES;
         const NSEventMask inputs = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged |
@@ -500,7 +501,9 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                 lunanx::input::KeyLocation location;
                 if (!playing || command || !LunaKey(event, key, location))
                     return event;
-                active_session->SendKey(key, location, type == NSEventTypeKeyDown);
+                // Space + Escape leaves the game, as ⌃⌥⇧Q does.
+                if (active_session->SendKey(key, location, type == NSEventTypeKeyDown))
+                    exitRequested->store(true);
                 return nil;
             }
             if (type == NSEventTypeFlagsChanged)
@@ -577,6 +580,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             [NSApp activateIgnoringOtherApps:YES];
             [window makeKeyAndOrderFront:nil];
         });
+        session.SetArrowMovementKeys(ArrowMovementKeys());
         session.Start();
         if (modal) [NSApp runModalForWindow:window];
         else [NSApp run];

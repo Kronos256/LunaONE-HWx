@@ -76,7 +76,7 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(PlaybackPriorities, settings.priority) && Contains(PlaybackFrameRates, settings.fps) &&
            Contains(Buffers, settings.buffer_ms) && Contains(Volumes, settings.volume) &&
            Contains(Regions, settings.region) && Contains(Decoders, settings.decoder) &&
-           Contains(Filters, settings.filter) &&
+           Contains(Filters, settings.filter) && Contains(TouchOpacities, settings.touch_opacity) &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
            (settings.language.empty() || IsSupportedUiLanguage(settings.language)) &&
            (settings.market.empty() || std::ranges::any_of(markets, [&](const auto& market) {
@@ -215,7 +215,14 @@ PlaybackPreferences LoadPlaybackPreferences()
                     int profile = 0, defaults = 0;
                     if (file >> profile && (profile == 0 || Contains(QualityProfiles, static_cast<QualityProfile>(profile))))
                         extended.profile = static_cast<QualityProfile>(profile);
-                    if (file >> defaults && defaults >= kQualityDefaults) return ValidPlaybackPreferences(extended) ? extended : settings;
+                    if (file >> defaults && defaults >= kQualityDefaults)
+                    {
+                        bool touch = true;
+                        int opacity = 0;
+                        if (file >> touch) extended.touch_controls = touch;
+                        if (file >> opacity && Contains(TouchOpacities, opacity)) extended.touch_opacity = opacity;
+                        return ValidPlaybackPreferences(extended) ? extended : settings;
+                    }
                 }
             }
         }
@@ -239,7 +246,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << static_cast<int>(settings.filter) << ' ' << settings.swap_xy << ' ' << settings.invert_left_y << ' '
              << settings.automatic << ' ' << settings.fullscreen << ' ' << settings.virtual_keyboard << ' '
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
-             << kQualityDefaults << '\n';
+             << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -279,7 +286,7 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 }
 
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
-                                            bool filter_choice, bool fullscreen_choice)
+                                            bool filter_choice, bool fullscreen_choice, bool touch_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -367,6 +374,11 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
     toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
+    if (touch_choice)
+    {
+        toggle("Manette tactile", &PlaybackPreferences::touch_controls, "Désactivée", "Activée");
+        numbers("Opacité de la manette tactile", &PlaybackPreferences::touch_opacity, TouchOpacities, " %");
+    }
 
     section = PlaybackSection::Advanced;
     video_numbers("Résolution", &PlaybackPreferences::height, PlaybackHeights, "p");

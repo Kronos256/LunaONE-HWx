@@ -52,9 +52,16 @@ final class AndroidHttp {
                 String location = connection.getHeaderField("Location");
                 if (location != null && status >= 300 && status <= 308 && status != 304) {
                     URL next = https(new URL(url, location).toExternalForm());
-                    if (origin.getHost().equalsIgnoreCase(next.getHost()) && port(origin) == port(next)
-                            && ("GET".equals(method) || status == 307 || status == 308)) {
+                    boolean sameHost = origin.getHost().equalsIgnoreCase(next.getHost()) && port(origin) == port(next);
+                    // GitHub sends a release's files (the update's APK, its checksum
+                    // list) from its own download host. That redirect is followed too,
+                    // without any of the request's headers.
+                    boolean releaseFile = "GET".equals(method) && "github.com".equalsIgnoreCase(origin.getHost())
+                        && next.getHost().toLowerCase(java.util.Locale.ROOT).endsWith(".githubusercontent.com")
+                        && port(next) == 443;
+                    if ((sameHost && ("GET".equals(method) || status == 307 || status == 308)) || releaseFile) {
                         if (System.nanoTime() > deadline) throw new IOException("HTTPS deadline");
+                        if (!sameHost) headers = new String[0];
                         url = next;
                         continue;
                     }

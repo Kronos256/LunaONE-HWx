@@ -408,18 +408,26 @@ void LunaStreamSession::SetControllerConnected(bool connected)
         ReleaseKeyboardMouse();
 }
 
-void LunaStreamSession::SendKey(const std::string& key, input::KeyLocation location, bool down)
+void LunaStreamSession::SetArrowMovementKeys(std::array<std::string, 4> keys)
 {
-    // Releases still go out, so that a key held when the controller came stays up.
-    if (key.empty() || !input_open_.load() || (down && controller_connected_.load()))
-        return;
     std::lock_guard lock(mutex_);
-    const auto held = std::find(held_keys_.begin(), held_keys_.end(), std::make_pair(key, location));
-    if (down && held == held_keys_.end())
-        held_keys_.emplace_back(key, location);
-    else if (!down && held != held_keys_.end())
-        held_keys_.erase(held);
-    keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(key, location, down), !down});
+    keyboard_.SetArrowKeys(std::move(keys));
+}
+
+bool LunaStreamSession::SendKey(const std::string& key, input::KeyLocation location, bool down)
+{
+    if (key.empty())
+        return false;
+    std::lock_guard lock(mutex_);
+    // Space + Escape leaves the game, a controller connected or not.
+    if (keyboard_.Chord(key, down))
+        return true;
+    // Releases still go out, so that a key held when the controller came stays up.
+    if (!input_open_.load() || (down && controller_connected_.load()))
+        return false;
+    for (const auto& event : keyboard_.Key(key, location, down))
+        keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(event.key, event.location, event.down), !event.down});
+    return false;
 }
 
 void LunaStreamSession::SendMouseButton(int button, bool down)
@@ -457,9 +465,8 @@ void LunaStreamSession::SendMouseWheel(int dx, int dy)
 void LunaStreamSession::ReleaseKeyboardMouse()
 {
     std::lock_guard lock(mutex_);
-    for (const auto& [key, location] : held_keys_)
-        keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(key, location, false), true});
-    held_keys_.clear();
+    for (const auto& event : keyboard_.ReleaseAll())
+        keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(event.key, event.location, false), true});
     for (int button = 1; button < 32; ++button)
         if (held_buttons_ & (1u << button))
             keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseButton(button, false), true});

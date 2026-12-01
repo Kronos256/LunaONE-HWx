@@ -10,6 +10,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Bitmap;
@@ -62,9 +63,11 @@ public final class MainActivity extends Activity {
     private static final int INK = 0xfffaf8ff;
     private static final int MUTED = 0xffc7bdd4;
     private static final int ACCENT = 0xffaa88ff;
-    private static final int CARD = 0x1fffffff;
-    private static final int CARD_EDGE = 0x40aa88ff;
-    private static final int BADGE = 0xff6a4cff;
+    // The library's colours: panels like its header, its rank violet.
+    private static final int BACKGROUND = 0xff100d1d;
+    private static final int CARD = 0xe818142b;
+    private static final int CARD_EDGE = 0x668e80a6;
+    private static final int BADGE = 0xff6f42ea;
     private static final ExecutorService ENGINE = Executors.newSingleThreadExecutor();
 
     static { System.loadLibrary("lunaone_android"); }
@@ -213,6 +216,10 @@ public final class MainActivity extends Activity {
     private WifiManager.WifiLock wifiLock;
     private boolean surfaceStarted;
     private FrameLayout loadingScreen;
+    // The on-screen controller of phones and tablets, if the settings allow it,
+    // and whether it should show when no controller is in hand.
+    private TouchGamepadView touchPad;
+    private boolean touchWanted;
     // « Annuler le lancement du jeu » and its Oui / Non confirmation.
     private Button launchCancel;
     private FrameLayout launchConfirm;
@@ -249,6 +256,7 @@ public final class MainActivity extends Activity {
         if (tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         try {
             nativeConfigure(new File(getFilesDir(), "engine").getAbsolutePath());
+            TouchGamepadView.nativeSetTouchScreen(touchScreen());
             reportDisplay();
             markets = nativeMarkets();
             for (int i = 0; i < markets.length; i += 2)
@@ -325,7 +333,7 @@ public final class MainActivity extends Activity {
             // it never leaves the picture, even on a TV that crops its edges.
             body.setPadding(dp(28), dp(22), dp(28), dp(18));
             FitFrame frame = new FitFrame(this, dp(960), dp(540));
-            frame.setBackgroundColor(0xff0c0820);
+            frame.setBackgroundColor(BACKGROUND);
             frame.addView(body);
             setContentView(frame);
         } else {
@@ -340,58 +348,104 @@ public final class MainActivity extends Activity {
             // a phone on its side, or a car screen.
             ScrollView scroll = new ScrollView(this);
             scroll.setFillViewport(true);
-            scroll.setBackgroundColor(0xff0c0820);
+            scroll.setBackgroundColor(BACKGROUND);
             scroll.addView(body, new FrameLayout.LayoutParams(-1, -2));
             setContentView(scroll);
             body.requestApplyInsets();
         }
-        // Logo, name and subtitle, then the line that says what LunaONE is.
+        // The library's header: logo and name, the clock and connection, the
+        // settings, then the menu with the sign-in selected, as on Google TV.
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.luna_icon);
-        logo.setBackground(TvUi.shape(CARD, dp(14), 0, 0));
+        logo.setBackground(TvUi.shape(CARD, dp(12), 0, 0));
         logo.setClipToOutline(true);
-        int logoSize = dp(tv ? 60 : 52);
+        int logoSize = dp(tv ? 40 : 38);
         LinearLayout.LayoutParams logoLayout = new LinearLayout.LayoutParams(logoSize, logoSize);
-        logoLayout.rightMargin = dp(16);
+        logoLayout.rightMargin = dp(10);
         header.addView(logo, logoLayout);
-        LinearLayout names = new LinearLayout(this);
-        names.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text("LunaONE", tv ? 36 : 30, INK);
+        TextView title = text("LunaONE", tv ? 22 : 20, INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        names.addView(title);
-        names.addView(text(t(subtitle), tv ? 17 : 15, ACCENT));
-        header.addView(names);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        String clock = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date());
+        TextView system = text(clock + connectionAndBattery(), tv ? 14 : 13, INK);
+        system.setGravity(Gravity.CENTER);
+        system.setPadding(dp(18), dp(8), dp(18), dp(8));
+        system.setBackground(TvUi.shape(CARD, dp(20), Math.max(1, dp(1)), CARD_EDGE));
+        LinearLayout.LayoutParams systemLayout = new LinearLayout.LayoutParams(-2, -2);
+        systemLayout.rightMargin = dp(18);
+        header.addView(system, systemLayout);
+        header.addView(menuItem("settings", t("Réglages"), false, this::videoSettings));
         body.addView(header);
-        TextView tagline = text(t("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), tv ? 16 : 14, MUTED);
-        LinearLayout.LayoutParams taglineLayout = new LinearLayout.LayoutParams(-1, -2);
-        taglineLayout.topMargin = dp(10);
-        taglineLayout.bottomMargin = dp(tv ? 16 : 14);
-        body.addView(tagline, taglineLayout);
+        LinearLayout menu = new LinearLayout(this);
+        menu.addView(menuItem("account", t("Connexion"), true, null));
+        LinearLayout.LayoutParams menuLayout = new LinearLayout.LayoutParams(-2, -2);
+        menuLayout.topMargin = dp(4);
+        body.addView(menu, menuLayout);
+
+        // The section heading: a violet accent, the section, then what LunaONE is.
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        View accent = new View(this);
+        accent.setBackground(TvUi.shape(ACCENT, dp(2), 0, 0));
+        LinearLayout.LayoutParams accentLayout = new LinearLayout.LayoutParams(dp(4), dp(18));
+        accentLayout.rightMargin = dp(12);
+        heading.addView(accent, accentLayout);
+        TextView section = text(t(subtitle), tv ? 18 : 17, INK);
+        section.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.addView(section);
+        TextView tagline = text(t("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), tv ? 14 : 13, MUTED);
+        tagline.setPadding(dp(12), 0, 0, 0);
+        heading.addView(tagline, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams headingLayout = new LinearLayout.LayoutParams(-1, -2);
+        headingLayout.topMargin = dp(10);
+        headingLayout.bottomMargin = dp(tv ? 14 : 12);
+        body.addView(heading, headingLayout);
     }
 
-    // The logo's violet deepening to night blue from the top left, with two soft glows.
+    // A disc with its icon and caption, as in the library's menu. The sign-in
+    // is selected; the settings open on a tap (a controller reaches them
+    // through the form's Réglages button).
+    private View menuItem(String icon, String caption, boolean selected, Runnable action) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setPadding(dp(6), 0, dp(6), 0);
+        int diameter = dp(tv ? 40 : 38);
+        FrameLayout disc = new FrameLayout(this);
+        disc.setBackground(TvUi.shape(CARD, diameter / 2, dp(selected ? 2 : 1), selected ? ACCENT : 0x867d718e));
+        LineIcon glyph = new LineIcon(this, icon, INK);
+        FrameLayout.LayoutParams glyphLayout = new FrameLayout.LayoutParams(diameter / 2, diameter / 2, Gravity.CENTER);
+        disc.addView(glyph, glyphLayout);
+        item.addView(disc, new LinearLayout.LayoutParams(diameter, diameter));
+        TextView label = text(caption, tv ? 12 : 12, selected ? ACCENT : INK);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams labelLayout = new LinearLayout.LayoutParams(-2, -2);
+        labelLayout.topMargin = dp(3);
+        item.addView(label, labelLayout);
+        if (action != null) {
+            item.setClickable(true);
+            item.setFocusable(false);
+            item.setContentDescription(caption);
+            item.setOnClickListener(view -> action.run());
+        }
+        return item;
+    }
+
+    // The library's background: night colours under its shade.
     private Drawable backdrop() {
-        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{0xff3a1f9a, 0xff1b1150, 0xff0c0820});
-        float width = tv ? dp(960) : getResources().getDisplayMetrics().widthPixels;
-        GradientDrawable glow = new GradientDrawable();
-        glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        glow.setColors(new int[]{0x707c4dff, 0x007c4dff});
-        glow.setGradientCenter(0.82f, 0.18f);
-        glow.setGradientRadius(width * 0.45f);
-        GradientDrawable low = new GradientDrawable();
-        low.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        low.setColors(new int[]{0x40b06bff, 0x00b06bff});
-        low.setGradientCenter(0.08f, 0.92f);
-        low.setGradientRadius(width * 0.4f);
-        return new LayerDrawable(new Drawable[]{base, glow, low});
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(BACKGROUND);
+        GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xbd110f1d, 0x55100d1c, 0x28100c17, 0xd8090612, 0xff090611});
+        return new LayerDrawable(new Drawable[]{base, shade});
     }
 
     private GradientDrawable card() {
-        return TvUi.shape(CARD, dp(18), Math.max(1, dp(1)), CARD_EDGE);
+        return TvUi.shape(CARD, dp(20), Math.max(1, dp(1)), CARD_EDGE);
     }
 
     // The steps panel stands where the code appears once there is one.
@@ -943,6 +997,7 @@ public final class MainActivity extends Activity {
                 stopLoadingPulse();
                 loadingScreen.setVisibility(View.GONE);
                 launchConfirm = null;
+                if (touchPad != null) touchPad.setVisibility(View.VISIBLE);
                 return;
             }
             if (loadingScreen.getVisibility() == View.GONE) return;
@@ -1139,6 +1194,18 @@ public final class MainActivity extends Activity {
         hudPosition.setMarginEnd(dp(tv ? 44 : 12));
         hudPosition.topMargin = dp(tv ? 24 : 10);
         player.addView(hud, hudPosition);
+        int[] touch = touchScreen() ? TouchGamepadView.nativePreferences() : new int[]{0, 0};
+        // Turned off in the settings, nothing of the on-screen controller shows,
+        // not even its show/hide button, which holds for this game only.
+        if (touch[0] != 0) {
+            touchWanted = true;
+            touchPad = new TouchGamepadView(this, visible -> touchWanted = visible);
+            touchPad.setOpacity(touch[1] / 100f);
+            touchPad.setControlsVisible(!controllerConnected());
+            // Shown with the picture, so that it leaves the launch screen's buttons free.
+            touchPad.setVisibility(View.GONE);
+            player.addView(touchPad, new FrameLayout.LayoutParams(-1, -1));
+        }
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 if (active != job || job.cancelled || surfaceStarted) return;
@@ -1210,6 +1277,10 @@ public final class MainActivity extends Activity {
         gamepadId = -1;
         leftTriggerKey = rightTriggerKey = false;
         buttons = hatButtons = left = right = lx = ly = rx = ry = 0;
+        if (touchPad != null) {
+            TouchGamepadView.nativeReset();
+            touchPad = null;
+        }
         nativeInput(0, 0, 0, 0, 0, 0, 0);
         getSystemService(android.hardware.input.InputManager.class).unregisterInputDeviceListener(controllers);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1385,6 +1456,8 @@ public final class MainActivity extends Activity {
         leftTriggerKey = rightTriggerKey = false;
         buttons = hatButtons = left = right = lx = ly = rx = ry = 0;
         controllerVendor = device.getVendorId();
+        // A controller in hand takes over from the on-screen one.
+        if (touchPad != null) touchPad.setControlsVisible(false);
         nativeLog("controller_selected", "name=" + device.getName() + " vendor=" +
             Integer.toHexString(device.getVendorId()) + " product=" + Integer.toHexString(device.getProductId()) +
             " id=" + id);
@@ -1398,6 +1471,8 @@ public final class MainActivity extends Activity {
                 if (device != null && isController(device)) nativeLog("controller_added", "name=" + device.getName() + " id=" + id);
             }
             @Override public void onInputDeviceRemoved(int id) {
+                // With no controller left, the on-screen one comes back, unless it was hidden on purpose.
+                if (touchPad != null && !controllerConnected()) touchPad.setControlsVisible(touchWanted);
                 if (id != gamepadId) return;
                 // Release everything the controller held when it goes away.
                 nativeLog("controller_removed", "id=" + id);
@@ -1410,6 +1485,16 @@ public final class MainActivity extends Activity {
                 if (id == gamepadId) nativeLog("controller_changed", "id=" + id);
             }
         };
+
+    private boolean touchScreen() {
+        return !tv && getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    private static boolean controllerConnected() {
+        for (int id : InputDevice.getDeviceIds())
+            if (isController(InputDevice.getDevice(id))) return true;
+        return false;
+    }
 
     private void sendInput() {
         nativeInput(buttons | hatButtons, leftTriggerKey ? 255 : left, rightTriggerKey ? 255 : right, lx, ly, rx, ry);

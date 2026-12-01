@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <array>
 #include <string>
 
 namespace lunaone::windows
@@ -12,6 +13,29 @@ namespace lunaone::windows
 // A Windows key as Luna expects it: the browser's KeyboardEvent.key ("a", "A",
 // "Enter", "ArrowUp"…) and its location. False for keys LunaONE keeps, such
 // as the Windows keys, and for dead keys, which type nothing by themselves.
+// The keys at the W, A, S and D places of the keyboard layout in use ("z",
+// "q", "s", "d" on a French one): each arrow also holds its key in game.
+inline std::array<std::string, 4> ArrowMovementKeys()
+{
+    std::array<std::string, 4> keys {"w", "a", "s", "d"};
+    const UINT scancodes[] = {0x11, 0x1E, 0x1F, 0x20};
+    const HKL layout = GetKeyboardLayout(0);
+    BYTE state[256] {};
+    for (std::size_t i = 0; i < keys.size(); ++i)
+    {
+        const UINT vk = MapVirtualKeyExW(scancodes[i], MAPVK_VSC_TO_VK, layout);
+        wchar_t text[8] {};
+        // Flag 4: leave the keyboard state alone, so dead keys keep working.
+        if (!vk || ToUnicodeEx(vk, scancodes[i], state, text, 8, 4, layout) != 1 || text[0] < 0x20 || text[0] == 0x7f)
+            continue;
+        char utf8[16] {};
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, text, 1, utf8, sizeof utf8, nullptr, nullptr);
+        if (bytes > 0)
+            keys[i] = std::string(utf8, static_cast<std::size_t>(bytes));
+    }
+    return keys;
+}
+
 inline bool LunaKey(WPARAM vk, LPARAM lparam, std::string& key, lunanx::input::KeyLocation& location)
 {
     using lunanx::input::KeyLocation;

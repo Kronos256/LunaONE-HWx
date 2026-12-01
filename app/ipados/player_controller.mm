@@ -9,14 +9,17 @@
 #include "stream/performance_overlay.hpp"
 #include "stream/launch_status.hpp"
 #include "core/playback_preferences.hpp"
+#include "input/touch_gamepad.hpp"
 #include "core/i18n.hpp"
 #include "webrtc/luna_stream_session.hpp"
 #import "watch_mirror.hpp"
+#import "touch_gamepad_view.hpp"
 
 #import <AVFAudio/AVFAudio.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -39,13 +42,23 @@ NSString* Translated(NSString* french)
     return [NSString stringWithUTF8String:lunanx::Tr(french.UTF8String ?: "").c_str()] ?: french;
 }
 
-// The controller in hand and the buttons held on a paired Apple Watch, sent
-// together. The lock also keeps the overlay to one caller at a time.
+// The controller in hand, the on-screen one and the buttons held on a paired
+// Apple Watch, sent together. The lock also keeps the overlay to one caller at a time.
 struct PadMix
 {
     std::mutex lock;
     lunanx::input::GamepadState physical;
+    lunanx::input::GamepadState touch;
     std::uint16_t watch = 0;
+    // How far each on-screen stick was pushed, in percent, for the journal.
+    int touch_left_peak = 0, touch_right_peak = 0;
+
+    lunanx::input::GamepadState Merged() const
+    {
+        auto merged = lunanx::input::MergeGamepads(physical, touch);
+        merged.buttons |= watch;
+        return merged;
+    }
 };
 
 struct Playback
@@ -152,6 +165,9 @@ struct Playback
 
 } // namespace
 
+@interface LunaPlayerController () <UIGestureRecognizerDelegate>
+@end
+
 @implementation LunaPlayerController
 {
     std::shared_ptr<const lunanx::luna::LunaClient> _client;
@@ -165,10 +181,16 @@ struct Playback
     int _launchStage, _launchPulse;
     UILabel* _status;
     UILabel* _hud;
+    // The on-screen controller, if the settings allow it; hidden while a
+    // controller is connected, and with its own show/hide button.
+    LunaTouchGamepadView* _touchPad;
+    BOOL _touchWanted;
+    BOOL _padConnected;
     // Shared with the controller queue, which updates it on every change.
     std::shared_ptr<lunanx::PerformanceOverlay> _overlay;
     std::shared_ptr<std::atomic<bool>> _exitRequested;
     std::unique_ptr<lunaone::apple::GamepadFeed> _gamepads;
+    std::shared_ptr<PadMix> _mix;
     std::unique_ptr<lunaone::apple::NetworkStatus> _network;
     Clock::time_point _nextHudUpdate;
     Clock::time_point _started;
@@ -288,8 +310,36 @@ struct Playback
     auto exit = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(closePlayer)];
     exit.direction = UISwipeGestureRecognizerDirectionDown;
     exit.numberOfTouchesRequired = 2;
+    exit.delegate = self;
     [surface.superview addGestureRecognizer:exit];
+
+    // The on-screen controller, above the picture and the launch screen, unless
+    // the settings turned it off: then nothing of it shows, not even its button.
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    _touchWanted = YES;
+    _padConnected = lunaone::apple::ActiveGamepad() != nil;
+    if (preferences.touch_controls)
+    {
+        _touchPad = [[LunaTouchGamepadView alloc] initWithFrame:self.view.bounds];
+        _touchPad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [_touchPad setControlsOpacity:preferences.touch_opacity / 100.0];
+        [_touchPad setControlsVisible:!_padConnected];
+        // Show/hide holds for this game only; the setting stays as it is.
+        __weak LunaPlayerController* weakSelf = self;
+        [_touchPad setToggleHandler:[weakSelf](bool visible) {
+            if (LunaPlayerController* strongSelf = weakSelf)
+                strongSelf->_touchWanted = visible;
+        }];
+        [self.view addSubview:_touchPad];
+    }
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(closePlayer)]];
+}
+
+// Two thumbs on the sticks moving down together are not the swipe that
+// leaves the game.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer shouldReceiveTouch:(UITouch*)touch
+{
+    return !_touchPad || ![touch.view isDescendantOfView:_touchPad];
 }
 
 - (void)viewDidLayoutSubviews
@@ -342,6 +392,7 @@ struct Playback
         // waiting up to 16.7 ms for the next display refresh.
         const std::weak_ptr<Playback> weakPlayback = _playback;
         const auto mix = std::make_shared<PadMix>();
+        _mix = mix;
         _gamepads = std::make_unique<lunaone::apple::GamepadFeed>(
             [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](const lunanx::input::GamepadState& pad) {
                 if (lunanx::input::ExitStreamChord(pad))
@@ -351,19 +402,34 @@ struct Playback
                 }
                 std::lock_guard lock(mix->lock);
                 mix->physical = pad;
-                auto merged = pad;
-                merged.buttons |= mix->watch;
                 if (const auto playback = weakPlayback.lock())
-                    playback->stream.SetGamepad(overlay->Update(merged));
+                    playback->stream.SetGamepad(overlay->Update(mix->Merged()));
             });
+        // The on-screen controller: L3 + R3 + RB on it leaves the game too.
+        [_touchPad setStateHandler:[weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](
+                                       const lunanx::input::GamepadState& touch) {
+            std::lock_guard lock(mix->lock);
+            mix->touch = touch;
+            const auto percent = [](std::int16_t x, std::int16_t y) {
+                return static_cast<int>(std::lround(std::min(1.0, std::hypot(x, y) / 32767.0) * 100));
+            };
+            mix->touch_left_peak = std::max(mix->touch_left_peak, percent(touch.left_x, touch.left_y));
+            mix->touch_right_peak = std::max(mix->touch_right_peak, percent(touch.right_x, touch.right_y));
+            const auto merged = mix->Merged();
+            if (lunanx::input::ExitStreamChord(touch))
+            {
+                exitRequested->store(true);
+                return;
+            }
+            if (const auto playback = weakPlayback.lock())
+                playback->stream.SetGamepad(overlay->Update(merged));
+        }];
         // A paired Apple Watch shows the picture and adds its buttons.
         [LunaWatchMirror.shared beginGame:gameTitle buttons:[weakPlayback, overlay = _overlay, mix](std::uint16_t watch) {
             std::lock_guard lock(mix->lock);
             mix->watch = watch;
-            auto merged = mix->physical;
-            merged.buttons |= watch;
             if (const auto playback = weakPlayback.lock())
-                playback->stream.SetGamepad(overlay->Update(merged));
+                playback->stream.SetGamepad(overlay->Update(mix->Merged()));
         }];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(updatePlayback)];
         _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
@@ -396,6 +462,13 @@ struct Playback
     }
     auto controller = lunaone::apple::ActiveGamepad();
     _controllerSeen = _controllerSeen || controller != nil;
+    // A controller in hand takes over from the on-screen one, which comes back
+    // when it disconnects.
+    if ((controller != nil) != _padConnected)
+    {
+        _padConnected = controller != nil;
+        [_touchPad setControlsVisible:_touchWanted && !_padConnected];
+    }
     if (_gamepads)
         _gamepads->Follow(controller);
     if (_exitRequested->load())
@@ -456,6 +529,18 @@ struct Playback
 
 - (BOOL)canBecomeFirstResponder { return YES; }
 
+- (void)viewDidDisappear:(BOOL)animated
+{
+    [super viewDidDisappear:animated];
+    if (!self.isBeingDismissed) return;
+    auto close = self.onClose;
+    self.onClose = nil;
+    if (close) close();
+}
+
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+
 - (void)closePlayer
 {
     _endRemoteOnStop = YES;
@@ -483,6 +568,8 @@ struct Playback
     // Stops controller delivery and waits for a handler in progress, so the
     // controller queue never ends up owning the playback.
     _gamepads.reset();
+    [_touchPad setStateHandler:nullptr];
+    _touchPad.hidden = YES;
     [LunaWatchMirror.shared endGame];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     UIApplication.sharedApplication.idleTimerDisabled = NO;
@@ -505,6 +592,13 @@ struct Playback
     const auto longFrameGaps = _longFrameGaps;
     const auto lastPictureIdle = displayed ? std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - _lastFrame).count() : 0;
     const bool controllerSeen = _controllerSeen;
+    int touchLeft = 0, touchRight = 0;
+    if (_mix)
+    {
+        std::lock_guard lock(_mix->lock);
+        touchLeft = _mix->touch_left_peak;
+        touchRight = _mix->touch_right_peak;
+    }
     const bool endRemoteSession = _endRemoteOnStop || (!displayed && message.length > 0);
     const auto duration = displayed ? std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - _firstFrame).count() : 0;
     const auto firstPicture = displayed ? std::chrono::duration_cast<std::chrono::milliseconds>(_firstFrame - _started).count() : 0;
@@ -540,6 +634,8 @@ struct Playback
                 " audio_underruns=" + std::to_string(playback->audio->UnderrunBuffers()) +
                 " audio_dropped=" + std::to_string(playback->audio->DroppedPackets()) +
                 " controller=" + (controllerSeen ? "yes" : "no") +
+                " touch_left_stick_peak=" + std::to_string(touchLeft) +
+                " touch_right_stick_peak=" + std::to_string(touchRight) +
                 " input_changes=" + std::to_string(stats.gamepad_changes) +
                 " rtt_ms=" + std::to_string(stats.transport_rtt_ms);
             playback->audio.reset();

@@ -56,8 +56,20 @@ The user also confirmed a successful play test of Star Wars Racer on the Google 
 
 ## Sign-in screen on a TV
 
-On a TV, the sign-in screen is laid out on a 960 × 540 dp page that `FitFrame` scales to fit, centred, inside the TV's safe area: 5 % of each edge stays clear, as Android TV recommends for sets that crop their edges (overscan). The page keeps its proportions whatever the TV's resolution, density or font size, and no longer leaves the picture on the sides. It uses the Mac's dark violet design: the form on the left, the three sign-in steps on the right, replaced by the QR code and the Amazon code once one is created. On a phone, the same cards are stacked and the page scrolls when it is taller than the screen. The layout still needs a look on a physical TV.
+On a TV, the sign-in screen is laid out on a 960 × 540 dp page that `FitFrame` scales to fit, centred, inside the TV's safe area: 5 % of each edge stays clear, as Android TV recommends for sets that crop their edges (overscan). The page keeps its proportions whatever the TV's resolution, density or font size, and no longer leaves the picture on the sides. It sits in the library's frame, as on Google TV:
+- the library's header, with the logo, the clock and connection, and Réglages;
+- the menu, with Connexion selected;
+- the section heading;
+- below these, dark panels: the form on the left, and the three sign-in steps on the right, replaced by the QR code and the Amazon code once one is created.
+
+Buttons follow the library's style: light like Jouer for the main one, dark otherwise. On a phone, the same panels are stacked and the page scrolls when it is taller than the screen.
+
+The library shows ten games at a time. The "10 précédents" and "10 suivants" buttons beside the page number bring the previous or next ten; at either end the button stays, dimmed. Pulling the row of covers past its last cover also shows the next ten, and past its first cover the previous ten. The layout still needs a look on a physical TV.
 
 ## Updates
 
 In **Settings › About**, select **Check for updates** or the version line. When GitHub has a newer release, the dialog offers **Install version V…**. LunaONE downloads the APK, checks its size and SHA-256 (GitHub's, or else the release's `SHA256SUMS.txt`), and opens Android's package installer on it through `UpdateProvider`, a read-only content provider for that one file. Android asks to confirm the update and, the first time, to allow LunaONE to install apps (`REQUEST_INSTALL_PACKAGES`). The APK is signed with the same key as before, so it installs over the old version and keeps the sign-in and settings; the installer's last screen opens the new version.
+
+## Updates from the app
+
+Since V1.0, **Settings › About › Install version …** downloads the new APK from the GitHub release, checks its size and SHA-256, and opens Android's installer. GitHub answers a release download with a redirect to its file host (`release-assets.githubusercontent.com`). LunaONE's HTTPS client follows that redirect only for GET requests from github.com to a `*.githubusercontent.com` host on port 443, and drops the request's headers on the way. The 0.4 and 0.5 APKs did not follow it, so they cannot update themselves: install V1.0 by hand once.

@@ -119,6 +119,23 @@ int main()
     assert(row("Résolution").section == PlaybackSection::Advanced && row("Résolution").labels[row("Résolution").selected] == "1080p");
     assert(row("Profil de qualité").selected == 0 && row("Affichage").section == PlaybackSection::General &&
            row("Profil de qualité").section == PlaybackSection::General && row("Profil de qualité").labels.size() == 6);
+    // The on-screen controller rows only on touch screens.
+    assert(std::ranges::none_of(rows, [](const auto& choice) { return choice.title == Tr("Manette tactile"); }));
+    {
+        const auto touch_rows = PlaybackChoices(rows_settings, false, false, false, true);
+        const auto opacity = std::ranges::find_if(touch_rows, [](const auto& choice) {
+            return choice.title == Tr("Opacité de la manette tactile");
+        });
+        assert(opacity != touch_rows.end() && opacity->section == PlaybackSection::Controller);
+        assert(opacity->labels.size() == 7 && opacity->labels[opacity->selected] == "60 %");
+        auto lighter = rows_settings;
+        opacity->apply(lighter, 0);
+        assert(lighter.touch_opacity == 5);
+        const auto shown = std::ranges::find_if(touch_rows, [](const auto& choice) {
+            return choice.title == Tr("Manette tactile");
+        });
+        assert(shown != touch_rows.end() && shown->selected == 1);
+    }
     auto changed = rows_settings;
     row("Images par seconde").apply(changed, 0);
     assert(!changed.automatic && changed.fps == 30 && changed.height == 1080 && changed.mbps == 25 &&

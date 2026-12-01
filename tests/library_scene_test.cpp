@@ -119,7 +119,7 @@ int main()
     scene.Navigate(ui::Move::Left, ui::InputDevice::Keyboard);
     for (int i = 0; i < 4; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
     paints = scene.Draw(1280, 720);
-    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V0.5") &&
+    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.0") &&
            HasText(paints, "Projet non affilié à Amazon ni à Amazon Luna."));
     assert(scene.Escape() && !scene.SettingsOpen());
     // Back down from the icons to the covers.
@@ -133,4 +133,37 @@ int main()
     paints = scene.Draw(1280, 720);
     assert(HasText(paints, "Esc") && HasText(paints, "Fenêtre"));
     scene.ToggleFullscreen();
+
+    // Ten games at a time: the buttons say how many they bring, and pulling
+    // the row past its last cover shows the next ten, past its first the
+    // previous ten, as a finger does on a touch screen.
+    scene.ShowGames(std::make_shared<luna::LunaClient>(luna::CookieJar {}), games);
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "4 suivants") && HasText(paints, "10 précédents"));
+    for (int i = 0; i < 60 && scene.Selected() < 10; ++i)
+    {
+        scene.Wheel(-60, 0);
+        scene.Draw(1280, 720);
+    }
+    assert(scene.Selected() == 10);
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "10 précédents") && HasText(paints, "2 / 2"));
+    for (int i = 0; i < 60 && scene.Selected() >= 10; ++i)
+    {
+        scene.Wheel(60, 0);
+        scene.Draw(1280, 720);
+    }
+    assert(scene.Selected() == 9);
+
+    // The sign-in, in the library's frame: its menu and the steps.
+    {
+        Host signed_out;
+        ui::LibraryScene login(signed_out);
+        paints = login.Draw(1280, 720);
+        assert(HasText(paints, "Connexion Amazon") && HasText(paints, "Comment se connecter") &&
+               HasText(paints, "Réglages") && HasText(paints, "Connexion") && HasText(paints, "12:00 · LAN"));
+        // Enter on the first button opens the market list, as before.
+        login.Navigate(ui::Move::Activate, ui::InputDevice::Keyboard);
+        assert(login.PanelOpen());
+    }
 }

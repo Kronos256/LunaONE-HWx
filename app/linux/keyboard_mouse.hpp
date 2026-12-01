@@ -6,6 +6,7 @@
 #include <gdk/gdk.h>
 #include <gdk/gdkkeysyms.h>
 
+#include <array>
 #include <string>
 
 namespace lunaone::linux_desktop
@@ -76,6 +77,32 @@ inline bool LunaKey(const GdkEventKey* event, std::string& key, lunanx::input::K
 }
 
 // Ctrl+Alt+Shift with a letter: LunaONE's own shortcuts while a game has the keyboard.
+// The keys at the W, A, S and D places of the keyboard layout in use ("z",
+// "q", "s", "d" on a French one): each arrow also holds its key in game.
+inline std::array<std::string, 4> ArrowMovementKeys()
+{
+    std::array<std::string, 4> keys {"w", "a", "s", "d"};
+    GdkDisplay* display = gdk_display_get_default();
+    GdkKeymap* keymap = display ? gdk_keymap_get_for_display(display) : nullptr;
+    // Hardware key codes of W, A, S and D (evdev + 8).
+    const guint places[] = {25, 38, 39, 40};
+    for (std::size_t i = 0; i < keys.size() && keymap; ++i)
+    {
+        guint keyval = 0;
+        if (!gdk_keymap_translate_keyboard_state(keymap, places[i], static_cast<GdkModifierType>(0), 0, &keyval, nullptr,
+                                                 nullptr, nullptr))
+            continue;
+        const gunichar character = gdk_keyval_to_unicode(gdk_keyval_to_lower(keyval));
+        if (character < 0x20 || character == 0x7f)
+            continue;
+        char text[8] {};
+        const int length = g_unichar_to_utf8(character, text);
+        if (length > 0)
+            keys[i] = std::string(text, static_cast<std::size_t>(length));
+    }
+    return keys;
+}
+
 inline bool IsLunaShortcut(const GdkEventKey* event, char letter)
 {
     constexpr guint chord = GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SHIFT_MASK;

@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -88,6 +89,20 @@ class SceneHost
     virtual bool ImageReady(const std::string& address) = 0;
     // Opens the game and returns once it has ended; throws on failure.
     virtual void Play(const luna::LunaClient& client, const luna::Game& game) = 0;
+    // Opens the game and calls `ended` on the interface thread once it has
+    // ended, with the reason it failed, if any. A player that cannot block
+    // the interface thread (iPhone, iPad) overrides it; by default it runs Play().
+    virtual void PlayGame(const luna::LunaClient& client, const luna::Game& game,
+                          std::function<void(const std::string&)> ended)
+    {
+        std::string result;
+        try { Play(client, game); }
+        catch (const std::exception& error) { result = error.what(); }
+        ended(result);
+    }
+    // A touch screen with no mouse or keyboard: the hints, the settings and
+    // the search keyboard follow it.
+    virtual bool TouchScreen() { return false; }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;
@@ -266,6 +281,9 @@ class LibraryScene
 
     // Animations.
     float track_from_ = 0, track_to_ = 0, track_length_ = 0;
+    // How far the row has been pulled past its first or last cover: far
+    // enough turns to the previous or next ten games.
+    float overscroll_ = 0;
     Clock::time_point track_started_ {};
     std::size_t grown_ = 0, shrinking_ = SIZE_MAX;
     Clock::time_point grow_started_ {};

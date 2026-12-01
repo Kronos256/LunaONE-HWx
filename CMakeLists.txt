@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 0.5 LANGUAGES C CXX)
+project(LunaONE VERSION 1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -128,6 +128,8 @@ add_library(lunaone_core STATIC
     app/src/core/runtime_journal.cpp
     app/src/input/luna_client_messages.cpp
     app/src/input/luna_input_encoder.cpp
+    app/src/input/touch_gamepad.cpp
+    app/src/input/keyboard_relay.cpp
     app/src/input/controller_labels.cpp
     app/src/luna/amazon_auth.cpp
     app/src/luna/cookie_jar.cpp
@@ -234,7 +236,8 @@ endif()
 if(LUNACORE_BUILD_ANDROID_APP)
     add_library(lunaone_android SHARED
         app/android/src/main/cpp/native_bridge.cpp
-        app/android/src/main/cpp/player.cpp)
+        app/android/src/main/cpp/player.cpp
+        app/android/src/main/cpp/touch_bridge.cpp)
     target_link_libraries(lunaone_android PRIVATE LunaONE::Stream opus android mediandk aaudio)
 endif()
 
@@ -290,7 +293,9 @@ if(LUNACORE_BUILD_MACOS_PLAYER)
         app/apple/macos_keyboard_mouse.mm)
     target_compile_options(lunaone_macos_player PRIVATE -fobjc-arc)
     find_library(LUNACORE_AppKit AppKit REQUIRED)
-    target_link_libraries(lunaone_macos_player PUBLIC lunaone_apple_media PRIVATE ${LUNACORE_AppKit})
+    # Carbon gives the keyboard layout's W, A, S and D keys.
+    find_library(LUNACORE_Carbon Carbon REQUIRED)
+    target_link_libraries(lunaone_macos_player PUBLIC lunaone_apple_media PRIVATE ${LUNACORE_AppKit} ${LUNACORE_Carbon})
     target_include_directories(lunaone_macos_player PUBLIC app)
     target_compile_definitions(lunaone PRIVATE LUNACORE_MACOS_PLAYER)
     target_include_directories(lunaone PRIVATE app)
@@ -327,8 +332,9 @@ if(LUNACORE_BUILD_IPADOS_APP)
     find_library(LUNACORE_CoreGraphics CoreGraphics REQUIRED)
     add_executable(LunaONE-iOS MACOSX_BUNDLE
         app/ipados/main.mm
-        app/ipados/catalog_controller.mm
+        app/ipados/scene_controller.mm
         app/ipados/player_controller.mm
+        app/ipados/touch_gamepad_view.mm
         app/ipados/watch_mirror.mm
         app/ipados/Assets.xcassets
         app/resources/LunaONE.png)
@@ -338,7 +344,7 @@ if(LUNACORE_BUILD_IPADOS_APP)
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "13"
+        MACOSX_BUNDLE_BUNDLE_VERSION "14"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

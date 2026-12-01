@@ -4,10 +4,12 @@
 
 #pragma once
 
+#include "input/keyboard_relay.hpp"
 #include "input/luna_input_encoder.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -51,8 +53,12 @@ class LunaStreamSession
     void SetGamepad(const input::GamepadState& state);
     // Keyboard and mouse, from the interface thread; dropped until the game's
     // input channel is open. A key is named as a browser's KeyboardEvent.key
-    // ("a", "A", "Enter", "ArrowUp", "Shift"…).
-    void SendKey(const std::string& key, input::KeyLocation location, bool down);
+    // ("a", "A", "Enter", "ArrowUp", "Shift"…). Returns true when the key
+    // completes Space + Escape, which leaves the game: that key is not sent.
+    bool SendKey(const std::string& key, input::KeyLocation location, bool down);
+    // The keys at the W, A, S and D places of the keyboard in use: each arrow
+    // then also holds its key, since many PC games move only with those.
+    void SetArrowMovementKeys(std::array<std::string, 4> keys);
     void SendMouseButton(int button, bool down);
     // Movement in pixels, and position in percent of the picture (0 to 100).
     void SendMouseMotion(int dx, int dy, double x_percent, double y_percent);
@@ -102,7 +108,7 @@ class LunaStreamSession
         bool release = false;
     };
     std::vector<KeyboardMouseMessage> keyboard_mouse_;
-    std::vector<std::pair<std::string, input::KeyLocation>> held_keys_;
+    input::KeyboardRelay keyboard_;
     std::uint32_t held_buttons_ = 0;
     int motion_dx_ = 0, motion_dy_ = 0;
     double motion_x_ = 0, motion_y_ = 0;

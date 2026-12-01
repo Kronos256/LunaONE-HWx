@@ -16,11 +16,11 @@ ctest --preset linux
 ./build/linux/lunacore catalog --all
 ```
 
-The `LunaONE-V0.5-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
+The `LunaONE-V1.0-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
 
 ## FreeBSD
 
-The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V0.5-FreeBSD-amd64.tar.gz` and `LunaONE-V0.5-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
+The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V1.0-FreeBSD-amd64.tar.gz` and `LunaONE-V1.0-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
 
 Install the build and runtime dependencies with `pkg` as root.
 
@@ -49,11 +49,19 @@ The current archives were cross-built from a FreeBSD 14.4 sysroot with clang and
 
 ## Windows
 
-Extract `LunaONE-V0.5-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V0.5-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
+Extract `LunaONE-V1.0-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V1.0-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
 
 Choose the country for your Amazon account, create a code and scan the QR to open the Amazon confirmation page. Return to LunaONE after confirming. The window loads the catalog, searches Luna by title and can explore linked collections for more titles. Use **Se déconnecter** to remove the saved account from the PC.
 
-The sign-in screen uses the same dark violet design as the Mac: the form on the left, and on the right the three sign-in steps, replaced by the QR code and the Amazon code once one is created. Windows (Direct2D) and Linux and FreeBSD (Cairo) draw it from the shared scene in `app/src/ui/library_scene.cpp`. The page is laid out at 1280 × 720 and scaled to the window, centred on both axes, so it keeps its proportions in a small window, in full screen or on a TV connected to the PC.
+The sign-in screen sits in the library's frame, as on Google TV:
+- the same header, with the logo, the clock and connection, and Réglages;
+- the menu, with Connexion selected;
+- the section heading;
+- two dark panels: the form on the left, and on the right the three sign-in steps, replaced by the QR code, the Amazon page and the code once one is created.
+
+Windows (Direct2D), Linux and FreeBSD (Cairo), and the iPhone and iPad (Core Graphics) draw it from the shared scene in `app/src/ui/library_scene.cpp`; the Mac draws the same screen with AppKit. The page is laid out at a height of 720 and scaled to the window, so it keeps its proportions in a small window, in full screen or on a TV connected to the PC.
+
+The library shows ten games at a time. The "10 précédents" and "10 suivants" buttons beside the page number bring the previous or next ten; at either end the button stays, dimmed. Scrolling or swiping the row past its last cover shows the next ten, and past its first cover the previous ten. A trackpad swipe turns at most one page, and its momentum never turns one.
 
 To start a stream, select a title and click **Jouer**, double-click the title, or press Enter with the title selected. The Windows player uses the shared WebRTC engine, Media Foundation H.264 decoding, Opus audio and the controllers read through SDL2. Playback diagnostics are written to `runtime.log` in the app’s local data directory.
 
@@ -190,3 +198,21 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 | Windows | LLVM-MinGW built the x64 and ARM64 apps with the keyboard, raw-input mouse and controller priority code. The archives hold the same files as before. Keyboard and mouse still need a run on a Windows PC. |
 | FreeBSD | The amd64 and aarch64 archives were built from the FreeBSD 14.4 sysroot (libc++ 19), and every dynamic symbol resolves. The new ones are GTK's pointer grab and warp calls. |
 | Translations | All 378 interface texts have all 11 languages; about a hundred texts that showed in French or English are now translated. |
+
+## Keyboard shortcuts in game
+
+- **Arrow keys.** Each one also presses the key at its W, A, S or D place on the keyboard in use: Z, Q, S, D on a French keyboard. The arrow itself is sent too, for games that use it. A key held both ways stays down until both are released. The places are read from the layout when the game starts: UCKeyTranslate on macOS, MapVirtualKeyEx and ToUnicodeEx on Windows, and the GDK keymap on Linux and FreeBSD.
+- **Space + Esc**, in either order, leaves the game, as Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) does. It works even while a controller has priority.
+
+## LunaONE validation on 2026-12-01 (V1.0)
+
+| Check | Result |
+| --- | --- |
+| Virtual gamepad on iPhone | The user played with the virtual gamepad on an iPhone 13, held upright and on its side, and confirmed that it works. `touch_gamepad` checks the layout (no two controls touch, upright or on its side, on a phone or an iPad), the sticks, the D-pad, several fingers, the show/hide button and the opacity setting. |
+| Library and sign-in on iPhone and iPad | The shared library screen fits an iPhone 13 on its side and an iPad in both orientations in the iOS 26.5 simulator. The user confirmed it on the iPhone. |
+| Paging | `library_scene` checks the "Previous 10" and "Next 10" buttons and turning the page by pulling the row of covers past its end. |
+| macOS | The universal V1.0 app passed all 15 CTest suites. |
+| Linux | The Alpine ARM64 V1.0 build passed all 15 CTest suites. |
+| Windows | LLVM-MinGW built the x64 and ARM64 apps; the archives hold the same files as V0.5. |
+| FreeBSD | The amd64 and aarch64 archives were built from the FreeBSD 14.4 sysroot (libc++ 19.1.7). Every dynamic symbol resolves, and no new symbol was added since V0.5. |
+| Android | The V1.0 APK has version code 15 and the certificate of the earlier versions; it installs over them. |

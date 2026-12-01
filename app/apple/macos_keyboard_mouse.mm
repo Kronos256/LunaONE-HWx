@@ -114,6 +114,31 @@ int LunaMouseButton(NSEvent* event)
     }
 }
 
+std::array<std::string, 4> ArrowMovementKeys()
+{
+    std::array<std::string, 4> keys {"w", "a", "s", "d"};
+    TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (!source)
+        return keys;
+    const auto data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+    const auto* layout = data ? reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(data)) : nullptr;
+    const UInt16 places[] = {kVK_ANSI_W, kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_D};
+    for (std::size_t i = 0; i < keys.size() && layout; ++i)
+    {
+        UInt32 dead = 0;
+        UniChar text[4] {};
+        UniCharCount length = 0;
+        if (UCKeyTranslate(layout, places[i], kUCKeyActionDown, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysBit, &dead,
+                           4, &length, text) != noErr || length != 1 || text[0] < 0x20 || text[0] == 0x7f)
+            continue;
+        NSString* typed = [[NSString stringWithCharacters:text length:length] lowercaseString];
+        if (typed.UTF8String && *typed.UTF8String)
+            keys[i] = typed.UTF8String;
+    }
+    CFRelease(source);
+    return keys;
+}
+
 bool IsLunaShortcut(NSEvent* event, char letter)
 {
     constexpr NSEventModifierFlags chord = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;

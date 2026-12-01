@@ -9,4 +9,6 @@
 @interface LunaPlayerController : UIViewController
 - (instancetype)initWithClient:(std::shared_ptr<const lunanx::luna::LunaClient>)client
                           game:(lunanx::luna::Game)game;
+// Called once the player has closed and the library is back on screen.
+@property(nonatomic, copy) void (^onClose)(void);
 @end

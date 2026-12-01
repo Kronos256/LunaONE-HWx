@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-#include "catalog_controller.hpp"
+#include "scene_controller.hpp"
 #import "watch_mirror.hpp"
 #include "core/app_paths.hpp"
 #include "core/i18n.hpp"
 #include "core/runtime_journal.hpp"
+#include "core/update_check.hpp"
 #include "luna/amazon_auth.hpp"
 
 #include <cstdlib>
@@ -38,7 +39,7 @@
         lunanx::luna::DeviceRegistration device;
         if (lunanx::luna::AmazonAuth::Load(device))
             lunanx::SetUiLanguageForMarket(device.market_code);
-        lunanx::InitializeRuntimeJournal("LunaONE-0.3.0-ios");
+        lunanx::InitializeRuntimeJournal("LunaONE-" + std::string(lunanx::InstalledVersion()) + "-ios");
     }
     catch (const std::exception& ex)
     {
@@ -59,13 +60,12 @@
     if (![scene isKindOfClass:UIWindowScene.class])
         return;
     auto delegate = (LunaAppDelegate*)UIApplication.sharedApplication.delegate;
-    auto root = [[LunaCatalogController alloc] initWithStorageError:delegate.storageError];
-    auto navigation = [[UINavigationController alloc] initWithRootViewController:root];
-    navigation.navigationBar.prefersLargeTitles = YES;
+    // The library screen shared with Google TV, Windows, Linux and the Mac.
+    auto root = [[LunaSceneController alloc] initWithStorageError:delegate.storageError];
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.tintColor = [UIColor colorWithRed:0.72 green:0.62 blue:1.0 alpha:1.0];
-    self.window.rootViewController = navigation;
+    self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
     NSLog(@"LunaONE iOS UI ready");
 }

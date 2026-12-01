@@ -33,26 +33,29 @@ final class TvUi {
 
     // Dark buttons for the sign-in page: violet for the main action, frosted
     // glass for the others, and a bright ring when the remote focuses one.
+    // The library's buttons: light like Jouer for the main one, dark with a
+    // thin edge otherwise, a violet ring on focus.
     static void button(Button view, boolean primary, float density) {
         view.setMinHeight(Math.round(50 * density));
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(primary ? 0xff151125 : Color.WHITE);
         view.setBackgroundTintList(null);
         view.setStateListAnimator(null);
         int horizontal = Math.round(14 * density);
         int vertical = Math.round(4 * density);
         view.setPadding(horizontal, vertical, horizontal, vertical);
-        int radius = Math.round(12 * density);
+        int radius = Math.round(28 * density);
         int thin = Math.max(1, Math.round(density));
         int ring = Math.round(3 * density);
+        int edge = 0x668e80a6;
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[]{-android.R.attr.state_enabled},
-            shape(primary ? 0x806a4cff : 0x0dffffff, radius, primary ? 0 : thin, 0x26ffffff));
+            shape(primary ? 0x80f0eaff : 0x80181429, radius, primary ? 0 : thin, 0x33ffffff));
         background.addState(new int[]{android.R.attr.state_focused},
-            shape(primary ? 0xff8466ff : 0x55aa88ff, radius, ring, primary ? Color.WHITE : 0xffaa88ff));
+            shape(primary ? 0xfff0eaff : 0xff3a2c66, radius, ring, 0xffaa88ff));
         background.addState(new int[]{android.R.attr.state_pressed},
-            shape(primary ? 0xff8466ff : 0x55aa88ff, radius, primary ? 0 : thin, 0x4dffffff));
+            shape(primary ? 0xffd9ccff : 0xff3a2c66, radius, primary ? 0 : thin, edge));
         background.addState(new int[]{},
-            shape(primary ? 0xff6a4cff : 0x1affffff, radius, primary ? 0 : thin, 0x4dffffff));
+            shape(primary ? 0xfff0eaff : 0xe818142b, radius, primary ? 0 : thin, edge));
         view.setBackground(background);
     }
 

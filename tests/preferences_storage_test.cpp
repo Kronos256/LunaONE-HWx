@@ -32,10 +32,21 @@ int main()
     settings.invert_left_y = true;
     settings.virtual_keyboard = false;
     settings.fullscreen = true;
+    settings.touch_controls = false;
     assert(SavePlaybackPreferences(settings));
     auto loaded = LoadPlaybackPreferences();
     assert(loaded.height == 720 && loaded.mbps == 10 && loaded.fps == 30 && !loaded.automatic);
     assert(loaded.swap_ab && !loaded.swap_xy && loaded.invert_left_y && !loaded.virtual_keyboard && loaded.fullscreen);
+    // The on-screen controller hidden with its own button stays hidden.
+    assert(!loaded.touch_controls);
+    loaded.touch_controls = true;
+    loaded.touch_opacity = 100;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().touch_controls &&
+           LoadPlaybackPreferences().touch_opacity == 100);
+    loaded.touch_opacity = 35;
+    assert(!SavePlaybackPreferences(loaded));
+    loaded.touch_opacity = 100;
+    loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.
     auto rows = PlaybackChoices(loaded);
@@ -86,5 +97,7 @@ int main()
     }
     loaded = LoadPlaybackPreferences();
     assert(loaded.swap_ab && loaded.swap_xy && !loaded.invert_left_y && loaded.virtual_keyboard);
+    // Files written before the on-screen controller show it, at 60 %.
+    assert(loaded.touch_controls && loaded.touch_opacity == 60);
     std::filesystem::remove_all(directory);
 }

@@ -599,7 +599,8 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     // F11 switches the borderless full screen; the choice is remembered for
     // the next game. Before the game shows, Esc leaves full screen, and in a
     // window ends the game. Then every key goes to the game, but
-    // Ctrl+Alt+Shift+Q leaves it and Ctrl+Alt+Shift+Z frees the mouse.
+    // Ctrl+Alt+Shift+Q or Space + Esc leaves it and Ctrl+Alt+Shift+Z frees the
+    // mouse. Arrows also hold the W, A, S or D key of their place.
     g_signal_connect(window, "key-press-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
         auto& player = *static_cast<Presentation*>(data);
         const auto state = gdk_window_get_state(gtk_widget_get_window(widget));
@@ -634,7 +635,9 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         std::string key;
         lunanx::input::KeyLocation location;
         if (!LunaKey(event, key, location)) return FALSE;
-        player.session.SendKey(key, location, true);
+        // Space + Escape leaves the game, as Ctrl+Alt+Shift+Q does.
+        if (player.session.SendKey(key, location, true) && player.exit_requested)
+            player.exit_requested->store(true);
         return TRUE;
     })), &state);
     g_signal_connect(window, "key-release-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
@@ -734,6 +737,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     })), &state);
     gtk_widget_show_all(window);
     gtk_widget_hide(hud);
+    session.SetArrowMovementKeys(ArrowMovementKeys());
     session.Start();
     // SDL offers no change callback for controller state. Read it on a thread
     // of its own every 2 ms rather than from the GTK timer, which also draws.

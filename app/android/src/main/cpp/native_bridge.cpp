@@ -2,6 +2,7 @@
 
 #include "bridge.hpp"
 #include "player.hpp"
+#include "touch_bridge.hpp"
 #include "core/app_paths.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
@@ -490,7 +491,8 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity
     try
     {
         // Per row: section title, title, selected index, label count, labels.
-        const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), can_choose_decoder);
+        const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), can_choose_decoder, false,
+                                                     false, TouchScreen());
         std::size_t count = 0;
         for (const auto& choice : choices) count += 4 + choice.labels.size();
         const auto array = Strings(env, count);
@@ -560,7 +562,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_MainActivity_nat
     try
     {
         auto prefs = lunanx::LoadPlaybackPreferences();
-        lunanx::PlaybackChoices(prefs, can_choose_decoder).at(row).apply(prefs, choice);
+        lunanx::PlaybackChoices(prefs, can_choose_decoder, false, false, TouchScreen()).at(row).apply(prefs, choice);
         if (!lunanx::SavePlaybackPreferences(prefs)) return JNI_FALSE;
         DeviceRegistration registration;
         lunanx::SetUiLanguageForMarket(AmazonAuth::Load(registration) ? registration.market_code : prefs.market);
@@ -634,7 +636,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_app_lunacore_android_MainActivity_nati
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeInput(
     JNIEnv*, jclass, jint buttons, jint left, jint right, jint lx, jint ly, jint rx, jint ry)
 {
-    UpdateGamepad({static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
+    SetPhysicalGamepad({static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
                   static_cast<std::int16_t>(lx), static_cast<std::int16_t>(ly),
                   static_cast<std::int16_t>(rx), static_cast<std::int16_t>(ry)});
 }
