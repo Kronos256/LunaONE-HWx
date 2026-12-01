@@ -3,6 +3,7 @@
 #include "player.hpp"
 #include "core/runtime_journal.hpp"
 #include "core/playback_preferences.hpp"
+#include "core/i18n.hpp"
 #include "stream/performance_overlay.hpp"
 #include "stream/audio/AudioLatencyPolicy.hpp"
 #include "stream/audio/OpusRecovery.hpp"
@@ -448,7 +449,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
         while (!session.Finished() && !cancelled())
         {
             if (const int error = video.Error())
-                throw std::runtime_error("MediaCodec a interrompu le décodage (" + std::to_string(error) + ").");
+                throw std::runtime_error(lunanx::TrFormat("MediaCodec a interrompu le décodage ({}).", {std::to_string(error)}));
             if (!rendering)
             {
                 std::string message;

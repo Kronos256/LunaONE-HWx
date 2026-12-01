@@ -168,6 +168,16 @@ struct LunaStreamSession::Connection
     static void ServerMessage(char* data, std::size_t size, void* userdata, std::uint16_t sid) noexcept
     {
         auto& self = *static_cast<Connection*>(userdata);
+        // The game asks for a captured or a free mouse on the input channel.
+        input::PointerMode mode;
+        if (data && sid == kInputChannel &&
+            input::ParsePointerMode(reinterpret_cast<const std::uint8_t*>(data), size, mode))
+        {
+            self.owner.pointer_relative_.store(mode.relative);
+            if (mode.request_ack) self.owner.pointer_ack_.store(true);
+            LogRuntimeEvent("luna", "pointer_mode", std::string("relative=") + (mode.relative ? "1" : "0") +
+                " ack=" + (mode.request_ack ? "1" : "0"));
+        }
         if (!data || self.server_messages >= 24)
             return;
         ++self.server_messages;
@@ -389,6 +399,73 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     }
 }
 
+void LunaStreamSession::SetControllerConnected(bool connected)
+{
+    if (controller_connected_.exchange(connected) == connected)
+        return;
+    LogRuntimeEvent("luna", "controller_priority", connected ? "controller" : "keyboard_mouse");
+    if (connected)
+        ReleaseKeyboardMouse();
+}
+
+void LunaStreamSession::SendKey(const std::string& key, input::KeyLocation location, bool down)
+{
+    // Releases still go out, so that a key held when the controller came stays up.
+    if (key.empty() || !input_open_.load() || (down && controller_connected_.load()))
+        return;
+    std::lock_guard lock(mutex_);
+    const auto held = std::find(held_keys_.begin(), held_keys_.end(), std::make_pair(key, location));
+    if (down && held == held_keys_.end())
+        held_keys_.emplace_back(key, location);
+    else if (!down && held != held_keys_.end())
+        held_keys_.erase(held);
+    keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(key, location, down), !down});
+}
+
+void LunaStreamSession::SendMouseButton(int button, bool down)
+{
+    if (button < 1 || button > 31 || !input_open_.load() || (down && controller_connected_.load()))
+        return;
+    std::lock_guard lock(mutex_);
+    const std::uint32_t bit = 1u << button;
+    if (down) held_buttons_ |= bit;
+    else held_buttons_ &= ~bit;
+    keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseButton(button, down), !down});
+}
+
+void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double y_percent)
+{
+    if (!input_open_.load() || controller_connected_.load())
+        return;
+    std::lock_guard lock(mutex_);
+    motion_dx_ += dx;
+    motion_dy_ += dy;
+    motion_x_ = x_percent;
+    motion_y_ = y_percent;
+    motion_pending_ = true;
+}
+
+void LunaStreamSession::SendMouseWheel(int dx, int dy)
+{
+    if ((!dx && !dy) || !input_open_.load() || controller_connected_.load())
+        return;
+    std::lock_guard lock(mutex_);
+    if (dx) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(0, dx), false});
+    if (dy) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(1, dy), false});
+}
+
+void LunaStreamSession::ReleaseKeyboardMouse()
+{
+    std::lock_guard lock(mutex_);
+    for (const auto& [key, location] : held_keys_)
+        keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(key, location, false), true});
+    held_keys_.clear();
+    for (int button = 1; button < 32; ++button)
+        if (held_buttons_ & (1u << button))
+            keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseButton(button, false), true});
+    held_buttons_ = 0;
+}
+
 LunaStreamSession::Counters LunaStreamSession::Stats() const
 {
     return {received_bytes_.load(), video_units_.load(), video_units_dropped_.load(),
@@ -561,8 +638,48 @@ void LunaStreamSession::Stream(Connection& connection)
     auto last_report = Clock::time_point {};
     unsigned input_repeats = 0;
     auto repeat_after = Clock::time_point {};
+    auto last_motion = Clock::time_point {};
+    std::vector<std::vector<std::uint8_t>> repeated_releases;
+    auto releases_due = Clock::time_point {};
+    auto send_keyboard_mouse = [&](Clock::time_point now) {
+        input_open_.store(true);
+        if (pointer_ack_.exchange(false))
+            connection.Send(kInputChannel, input::LunaInputEncoder::EncodePointerModeAck());
+        std::vector<KeyboardMouseMessage> messages;
+        std::vector<std::uint8_t> motion;
+        {
+            std::lock_guard lock(mutex_);
+            messages.swap(keyboard_mouse_);
+            // At most one movement every 8 ms, as the web client sends them.
+            if (motion_pending_ && now - last_motion >= 8ms)
+            {
+                motion = input::LunaInputEncoder::EncodeMouseMotion(motion_dx_, motion_dy_, motion_x_, motion_y_);
+                motion_dx_ = motion_dy_ = 0;
+                motion_pending_ = false;
+                last_motion = now;
+            }
+        }
+        if (!motion.empty())
+            connection.Send(kInputChannel, std::move(motion));
+        for (auto& message : messages)
+        {
+            if (message.release)
+            {
+                repeated_releases.push_back(message.bytes);
+                releases_due = now + 16ms;
+            }
+            connection.Send(kInputChannel, std::move(message.bytes));
+        }
+        if (!repeated_releases.empty() && now >= releases_due)
+        {
+            for (auto& release : repeated_releases)
+                connection.Send(kInputChannel, std::move(release));
+            repeated_releases.clear();
+        }
+    };
     auto send_input = [&](Clock::time_point now) {
         if (!input_ready) return;
+        send_keyboard_mouse(now);
         input::GamepadState current;
         {
             std::lock_guard lock(mutex_);

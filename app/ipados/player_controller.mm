@@ -9,6 +9,7 @@
 #include "stream/performance_overlay.hpp"
 #include "stream/launch_status.hpp"
 #include "core/playback_preferences.hpp"
+#include "core/i18n.hpp"
 #include "webrtc/luna_stream_session.hpp"
 #import "watch_mirror.hpp"
 
@@ -31,6 +32,12 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 using lunanx::LunaStreamSession;
+
+// A French interface text in the chosen language.
+NSString* Translated(NSString* french)
+{
+    return [NSString stringWithUTF8String:lunanx::Tr(french.UTF8String ?: "").c_str()] ?: french;
+}
 
 // The controller in hand and the buttons held on a paired Apple Watch, sent
 // together. The lock also keeps the overlay to one caller at a time.
@@ -241,7 +248,7 @@ struct Playback
     _status.adjustsFontForContentSizeCategory = YES;
     _status.textAlignment = NSTextAlignmentCenter;
     _status.numberOfLines = 0;
-    _status.text = @"Préparation du flux…";
+    _status.text = Translated(@"Préparation du flux…");
     _status.textColor = UIColor.secondaryLabelColor;
     auto progress = [UIStackView new];
     progress.axis = UILayoutConstraintAxisHorizontal;
@@ -383,7 +390,7 @@ struct Playback
     if (_playback->stream.Finished())
     {
         const auto error = _playback->stream.Error();
-        NSString* message = error.empty() ? @"La session est terminée." : [NSString stringWithUTF8String:error.c_str()];
+        NSString* message = error.empty() ? Translated(@"La session est terminée.") : [NSString stringWithUTF8String:error.c_str()];
         [self stopPlaybackWithMessage:message dismiss:NO];
         return;
     }
@@ -463,7 +470,7 @@ struct Playback
 - (void)audioInterrupted:(NSNotification*)notification
 {
     if ([notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan)
-        [self stopPlaybackWithMessage:@"La sortie audio a été interrompue." dismiss:NO];
+        [self stopPlaybackWithMessage:Translated(@"La sortie audio a été interrompue.") dismiss:NO];
 }
 
 - (void)stopPlaybackWithMessage:(NSString*)message dismiss:(BOOL)dismiss
@@ -491,7 +498,7 @@ struct Playback
     }
 
     _stopping = YES;
-    _status.text = message ?: @"Fermeture de la session…";
+    _status.text = message ?: Translated(@"Fermeture de la session…");
     const auto displayed = _presented;
     const auto rejected = _rejected;
     const auto maxFrameGap = _maxFrameGap.count();
@@ -545,7 +552,7 @@ struct Playback
                 if (self->_dismissOnStop)
                     [self dismissViewControllerAnimated:YES completion:nil];
                 else
-                    self->_status.text = message ?: @"La session est terminée.";
+                    self->_status.text = message ?: Translated(@"La session est terminée.");
             });
         }
     });

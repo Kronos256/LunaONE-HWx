@@ -111,13 +111,13 @@ class Desktop final : public lunanx::ui::SceneHost
         window.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         window.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
         window.lpszClassName = window_class;
-        if (!RegisterClassW(&window)) throw std::runtime_error("Impossible d’enregistrer la fenêtre LunaONE.");
+        if (!RegisterClassW(&window)) throw std::runtime_error(lunanx::Tr("Impossible d’ouvrir la fenêtre LunaONE."));
         const UINT dpi = GetDpiForSystem();
         RECT frame {0, 0, MulDiv(1280, dpi, 96), MulDiv(720, dpi, 96)};
         AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
         if (!CreateWindowExW(0, window_class, L"LunaONE", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                              frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, this))
-            throw std::runtime_error("Impossible d’ouvrir la fenêtre LunaONE.");
+            throw std::runtime_error(lunanx::Tr("Impossible d’ouvrir la fenêtre LunaONE."));
         ShowWindow(window_, show);
         if (lunanx::LoadPlaybackPreferences().fullscreen) SetFullscreen(true);
         ReportDisplay();

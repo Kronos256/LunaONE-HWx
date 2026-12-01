@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-7c4dff"></a>
-  <img alt="Version 0.4" src="https://img.shields.io/badge/version-0.4-aa88ff">
+  <img alt="Version 0.5" src="https://img.shields.io/badge/version-0.5-aa88ff">
   <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-5b3fd6">
 </p>
 
@@ -20,7 +20,7 @@
 
 ## Download
 
-Get **[LunaONE V0.4](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
+Get **[LunaONE V0.5](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
 
 ## What is LunaONE?
 
@@ -62,8 +62,8 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 
 - **Made for controllers.** Xbox, PlayStation, Nintendo and 8BitDo controllers, wired over USB or wireless over Bluetooth, with the button names of the controller in your hands. Swap A/B, swap X/Y and invert the left stick, in the menus and in game.
 - **Handy shortcuts.** L3 + R3 + R1 leaves a game. L1 + L2 + R1 + R2 opens the on-screen keyboard for search. L3 + R3 shows the technical overlay.
-- **Keyboard, mouse and TV remote** work in the library, before the game starts: browse the catalog, open the settings, or search for a game with the keyboard or the on-screen keyboard. In a game session, LunaONE currently sends only the controller to Luna. Keyboard and mouse support in game is in progress.
-- **Borderless full screen** on desktop (F11, Alt + Enter on Windows, Control + Command + F on Mac, or the title bar's maximize button, like the Mac's green button; Esc returns to the window).
+- **Keyboard and mouse in game** on macOS, Windows, Linux and FreeBSD, as on Luna's website: keys, clicks, wheel and mouse movements go to the game. Games that capture the mouse, such as first-person games, get a hidden mouse that never leaves the window. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) leaves the game and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse; a click in the picture captures it again. A connected controller takes priority: while one is plugged in, the game gets only the controller. The keyboard, mouse and TV remote also drive the library.
+- **Borderless full screen** on desktop (F11, Alt + Enter on Windows, Control + Command + F on Mac, or the title bar's maximize button, like the Mac's green button; in the library and on the launch screen, Esc returns to the window).
 - **Updates in one click.** In **Settings › About**, select the version or **Check for updates**. On macOS, Windows, Linux and FreeBSD, LunaONE downloads the new version from GitHub, checks its SHA-256, installs it and restarts. On Android and Google TV it opens the system installer. On iPhone and iPad, install the new IPA with AltStore or Sideloadly.
 - **11 interface languages**: English, French, German, Spanish, Italian, Portuguese, Russian, Chinese, Polish, Dutch and Swedish.
 - **Private by design.** No LunaONE server and no telemetry (see [Privacy](#privacy)).
@@ -102,7 +102,7 @@ Install the LunaONE IPA with [AltStore](https://altstore.io) or [Sideloadly](htt
 
 ### Can I use a keyboard and mouse?
 
-In the library, yes: browse, open the settings or search for a game, also with the on-screen keyboard. In a game, LunaONE currently sends only the controller to Luna. Keyboard and mouse support in game is in progress.
+Yes, on macOS, Windows, Linux and FreeBSD, in the library and in game, as on Luna's website. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) leaves a game and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse. On iPhone, iPad, Android and Google TV, play with a controller.
 
 ### Is LunaONE official? Do I need a Luna subscription?
 
@@ -124,7 +124,7 @@ flowchart LR
 2. **Catalog.** The app reads the same Luna pages as the official clients, follows their linked collections to build the complete catalog, and checks which games your plan includes.
 3. **Session.** When you press Play, LunaONE measures the Luna regions, picks the nearest one and asks Luna for a game session with a WebRTC offer that describes what it can decode. It shows the launch progress while the cloud machine starts. You can cancel the launch at any time.
 4. **Streaming.** The video and audio arrive over WebRTC: ICE connectivity, DTLS-SRTP encryption ([libpeer](https://github.com/sepfy/libpeer), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls), [libSRTP](https://github.com/cisco/libsrtp)), retransmission of lost packets and a jitter buffer. H.264 pictures go to the platform's hardware decoder, and Opus audio goes to the platform's low-latency output.
-5. **Input.** The controller is read every 2 ms and encoded in Luna's input format (Xbox layout), then sent over the WebRTC data channel. Your button options (swap A/B, swap X/Y, invert Y) are applied before sending. The keyboard and mouse are not sent to the game yet.
+5. **Input.** The controller is read every 2 ms and encoded in Luna's input format (Xbox layout), then sent over the WebRTC data channel. Your button options (swap A/B, swap X/Y, invert Y) are applied before sending. On computers, keys, mouse buttons, the wheel and mouse movements go over the same channel in the format of Luna's web client, and LunaONE captures the mouse when the game asks for it.
 6. **Quality.** The app tells Luna the resolution, frame rate and bitrate range it wants. Luna's servers adapt the stream within that range to your connection.
 
 ### Source layout

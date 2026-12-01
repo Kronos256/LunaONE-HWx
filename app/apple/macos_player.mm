@@ -2,6 +2,7 @@
 
 #include "macos_player.hpp"
 #include "macos_window.hpp"
+#include "macos_keyboard_mouse.hpp"
 #include "playback_support.hpp"
 #include "audio_output.hpp"
 #include "video_decoder.hpp"
@@ -13,7 +14,11 @@
 #include "stream/launch_status.hpp"
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #include <mach/mach.h>
+
+#include <cmath>
+#include <memory>
 
 #include <algorithm>
 #include <atomic>
@@ -68,11 +73,42 @@ struct Metrics
     Clock::time_point last_frame {};
     Clock::time_point next_memory {};
     std::uint64_t displayed = 0;
+    int decoded_width = 0;
     int decoded_height = 0;
     std::uint64_t peak_resident = 0;
     std::chrono::milliseconds max_frame_gap {};
     bool physical_controller = false;
 };
+
+// The mouse while a game plays. A captured mouse is hidden and detached from
+// the cursor, and only reports movements, as first-person games ask.
+struct PointerState
+{
+    bool captured = false;
+    // ⌃⌥⇧Z freed the mouse; a click in the picture captures it again.
+    bool freed = false;
+    bool focused = true;
+    double rest_x = 0, rest_y = 0;
+    double wheel_x = 0, wheel_y = 0;
+
+    void Capture(bool capture)
+    {
+        if (captured == capture) return;
+        captured = capture;
+        CGAssociateMouseAndMouseCursorPosition(capture ? false : true);
+        if (capture) [NSCursor hide];
+        else [NSCursor unhide];
+    }
+};
+
+// Whole pixels of movement, carrying the fractions of high-resolution mice.
+int TakePixels(double& rest, double delta)
+{
+    rest += delta;
+    const double whole = std::trunc(rest);
+    rest -= whole;
+    return static_cast<int>(whole);
+}
 
 void StopAppLoop()
 {
@@ -182,7 +218,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             [NSString stringWithUTF8String:lunanx::TrFormat("Quitter une partie : {}",
                 {lunanx::input::ExitChordName(ControllerFamilyOf(ActiveGamepad()))}).c_str()] ?: @""];
         exitHint.textColor = [NSColor colorWithSRGBRed:.78 green:.74 blue:.83 alpha:1];
-        auto launch = [NSStackView stackViewWithViews:@[cover, gameName, launchText, progress, exitHint]];
+        auto keyboardHint = [NSTextField labelWithString:
+            [NSString stringWithUTF8String:lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
+                {"⌃⌥⇧Q", "⌃⌥⇧Z"}).c_str()] ?: @""];
+        keyboardHint.textColor = exitHint.textColor;
+        auto launch = [NSStackView stackViewWithViews:@[cover, gameName, launchText, progress, exitHint, keyboardHint]];
         launch.orientation = NSUserInterfaceLayoutOrientationVertical;
         launch.alignment = NSLayoutAttributeCenterX;
         launch.spacing = 10;
@@ -263,6 +303,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             if (renderer ? renderer->Render(image) : Present(layer, image))
             {
                 const auto now = Clock::now();
+                metrics.decoded_width = static_cast<int>(CVPixelBufferGetWidth(image));
                 metrics.decoded_height = static_cast<int>(CVPixelBufferGetHeight(image));
                 if (metrics.displayed++ == 0)
                 {
@@ -340,6 +381,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             active_session->SetGamepad(overlay->Update(pad));
         });
         auto* gamepad_feed = &gamepads;
+        const auto pointer = std::make_shared<PointerState>();
         auto timer = [NSTimer timerWithTimeInterval:1.0 / 90.0 repeats:YES block:^(NSTimer*) {
             @autoreleasepool
             {
@@ -370,6 +412,16 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                         std::cerr << "macOS gamepad: " << (controller.productCategory.UTF8String ?: "extended gamepad") << '\n';
                 }
                 metrics.physical_controller = metrics.physical_controller || controller != nil;
+                // A controller takes priority over the keyboard and the mouse.
+                active_session->SetControllerConnected(controller != nil);
+                // Keys still held when the window loses focus would stay held in the game.
+                const bool focused = window.isKeyWindow && NSApp.isActive;
+                if (!focused && pointer->focused)
+                    active_session->ReleaseKeyboardMouse();
+                pointer->focused = focused;
+                const bool relative = active_session->PointerRelative();
+                if (!relative) pointer->freed = false;
+                pointer->Capture(focused && relative && !pointer->freed && !launching->load() && metrics.displayed > 0);
                 gamepad_feed->Follow(controller);
                 // A hosted layer does not follow the screen's scale: keep the
                 // picture at the display's pixel density after a screen change.
@@ -399,22 +451,124 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             }
         }];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
-        // ⌃⌘F or F11 switch full screen, Esc leaves it, ⌘W closes the game.
-        id keys = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
+        // Keyboard and mouse go to the game once it shows, as on Luna's web
+        // client. LunaONE keeps ⌃⌘F or F11 (full screen), ⌘W (close), the
+        // other ⌘ shortcuts, ⌃⌥⇧Q (leave the game) and ⌃⌥⇧Z (free the mouse).
+        // Before the first picture, Esc still leaves full screen.
+        window.acceptsMouseMovedEvents = YES;
+        const NSEventMask inputs = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged |
+            NSEventMaskMouseMoved | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskRightMouseDown |
+            NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp |
+            NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
+            NSEventMaskScrollWheel;
+        id keys = [NSEvent addLocalMonitorForEventsMatchingMask:inputs handler:^NSEvent*(NSEvent* event) {
             if (event.window != window)
                 return event;
-            if (IsFullscreenShortcut(event) || (event.keyCode == 53 && IsBorderlessFullscreen(window)))
-            {
-                [window toggleFullScreen:nil];
-                return nil;
-            }
+            const auto type = event.type;
+            const bool playing = !launching->load() && metrics.displayed > 0;
             const auto modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
-            if (event.keyCode == 13 && (modifiers & NSEventModifierFlagCommand))
+            const bool command = modifiers & NSEventModifierFlagCommand;
+            if (type == NSEventTypeKeyDown)
             {
-                [window close];
+                if (IsFullscreenShortcut(event) || (!playing && event.keyCode == kVK_Escape && IsBorderlessFullscreen(window)))
+                {
+                    [window toggleFullScreen:nil];
+                    return nil;
+                }
+                if (event.keyCode == kVK_ANSI_W && command)
+                {
+                    [window close];
+                    return nil;
+                }
+                if (!playing || command)
+                    return event;
+                if (IsLunaShortcut(event, 'q'))
+                {
+                    exitRequested->store(true);
+                    return nil;
+                }
+                if (IsLunaShortcut(event, 'z'))
+                {
+                    pointer->freed = pointer->captured;
+                    if (pointer->freed) pointer->Capture(false);
+                    return nil;
+                }
+            }
+            if (type == NSEventTypeKeyDown || type == NSEventTypeKeyUp)
+            {
+                std::string key;
+                lunanx::input::KeyLocation location;
+                if (!playing || command || !LunaKey(event, key, location))
+                    return event;
+                active_session->SendKey(key, location, type == NSEventTypeKeyDown);
                 return nil;
             }
-            return event;
+            if (type == NSEventTypeFlagsChanged)
+            {
+                std::string key;
+                lunanx::input::KeyLocation location;
+                bool down = false;
+                if (playing && LunaModifier(event, key, location, down))
+                {
+                    // Caps Lock reports its state, not the key: press and release it.
+                    if (key == "CapsLock") active_session->SendKey(key, location, true);
+                    active_session->SendKey(key, location, key == "CapsLock" ? false : down);
+                }
+                return event;
+            }
+            if (!playing)
+                return event;
+            // The mouse: position in percent of the picture, which keeps its
+            // shape inside the window, and movement in points.
+            NSView* content = window.contentView;
+            const NSPoint point = [content convertPoint:event.locationInWindow fromView:nil];
+            const NSRect bounds = content.bounds;
+            if (!pointer->captured && !NSPointInRect(point, bounds))
+                return event;
+            const double width = metrics.decoded_width > 0 ? metrics.decoded_width : 16;
+            const double height = metrics.decoded_height > 0 ? metrics.decoded_height : 9;
+            const double scale = std::min(bounds.size.width / width, bounds.size.height / height);
+            const double shown_width = width * scale, shown_height = height * scale;
+            const double left = (bounds.size.width - shown_width) / 2, bottom = (bounds.size.height - shown_height) / 2;
+            const double x_percent = shown_width > 0 ? (point.x - left) / shown_width * 100 : 50;
+            const double y_percent = shown_height > 0 ? (bottom + shown_height - point.y) / shown_height * 100 : 50;
+            switch (type)
+            {
+            case NSEventTypeScrollWheel:
+            {
+                // Luna counts 120 per notch, positive down or right. Trackpads
+                // send small precise steps: about 24 points make a notch.
+                const bool precise = event.hasPreciseScrollingDeltas;
+                const double step = precise ? 24 : 1;
+                pointer->wheel_x -= precise ? event.scrollingDeltaX : event.deltaX;
+                pointer->wheel_y -= precise ? event.scrollingDeltaY : event.deltaY;
+                const int notches_x = static_cast<int>(std::trunc(pointer->wheel_x / step));
+                const int notches_y = static_cast<int>(std::trunc(pointer->wheel_y / step));
+                pointer->wheel_x -= notches_x * step;
+                pointer->wheel_y -= notches_y * step;
+                active_session->SendMouseWheel(notches_x * lunanx::input::kWheelNotch,
+                                               notches_y * lunanx::input::kWheelNotch);
+                return nil;
+            }
+            case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
+                // A game with a captured mouse takes it back with the click.
+                if (active_session->PointerRelative() && !pointer->captured)
+                {
+                    pointer->freed = false;
+                    pointer->Capture(true);
+                    return nil;
+                }
+                [[fallthrough]];
+            case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp:
+                if (const int button = LunaMouseButton(event))
+                    active_session->SendMouseButton(button, type == NSEventTypeLeftMouseDown ||
+                        type == NSEventTypeRightMouseDown || type == NSEventTypeOtherMouseDown);
+                return nil;
+            default:
+                active_session->SendMouseMotion(TakePixels(pointer->rest_x, event.deltaX),
+                                                TakePixels(pointer->rest_y, event.deltaY), x_percent, y_percent);
+                return event;
+            }
         }];
         const BOOL monitored_background_events = GCController.shouldMonitorBackgroundEvents;
         // A stream opened from Terminal still needs controller events while the game is visible.
@@ -428,6 +582,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         else [NSApp run];
         GCController.shouldMonitorBackgroundEvents = monitored_background_events;
         [NSEvent removeMonitor:keys];
+        pointer->Capture(false);
         [timer invalidate];
         *alive = false;
         [window orderOut:nil];

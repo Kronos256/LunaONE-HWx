@@ -13,6 +13,8 @@
 #include <mutex>
 #include <span>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace lunanx
 {
@@ -47,6 +49,23 @@ class LunaStreamSession
     void Start();
     void Stop(bool end_remote_session = false);
     void SetGamepad(const input::GamepadState& state);
+    // Keyboard and mouse, from the interface thread; dropped until the game's
+    // input channel is open. A key is named as a browser's KeyboardEvent.key
+    // ("a", "A", "Enter", "ArrowUp", "Shift"…).
+    void SendKey(const std::string& key, input::KeyLocation location, bool down);
+    void SendMouseButton(int button, bool down);
+    // Movement in pixels, and position in percent of the picture (0 to 100).
+    void SendMouseMotion(int dx, int dy, double x_percent, double y_percent);
+    // 120 per notch; positive scrolls down or to the right.
+    void SendMouseWheel(int dx, int dy);
+    // Lets go of every key and button still held, as when the window loses focus.
+    void ReleaseKeyboardMouse();
+    // A connected controller takes priority: the keyboard and the mouse stop
+    // reaching the game, and keys still held are released.
+    void SetControllerConnected(bool connected);
+    // The game wants a captured mouse that only reports movements, and no
+    // controller takes priority over the mouse.
+    bool PointerRelative() const { return pointer_relative_.load() && !controller_connected_.load(); }
     Counters Stats() const;
     bool Finished() const { return finished_.load(); }
     std::string Error() const;
@@ -74,6 +93,24 @@ class LunaStreamSession
     std::string session_id_;
     input::GamepadState gamepad_;
     int face_samples_ = 0;
+    // Keyboard and mouse messages waiting for the network thread, under mutex_.
+    struct KeyboardMouseMessage
+    {
+        std::vector<std::uint8_t> bytes;
+        // Releases go twice: the input channel does not retransmit, and a
+        // lost release would leave a key held in the game.
+        bool release = false;
+    };
+    std::vector<KeyboardMouseMessage> keyboard_mouse_;
+    std::vector<std::pair<std::string, input::KeyLocation>> held_keys_;
+    std::uint32_t held_buttons_ = 0;
+    int motion_dx_ = 0, motion_dy_ = 0;
+    double motion_x_ = 0, motion_y_ = 0;
+    bool motion_pending_ = false;
+    std::atomic<bool> input_open_ {false};
+    std::atomic<bool> pointer_relative_ {false};
+    std::atomic<bool> pointer_ack_ {false};
+    std::atomic<bool> controller_connected_ {false};
     std::atomic<std::uint64_t> received_bytes_ {0};
     std::atomic<std::uint64_t> video_units_ {0};
     std::atomic<std::uint64_t> video_units_dropped_ {0};

@@ -16,11 +16,11 @@ ctest --preset linux
 ./build/linux/lunacore catalog --all
 ```
 
-The `LunaONE-V0.4-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
+The `LunaONE-V0.5-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
 
 ## FreeBSD
 
-The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V0.4-FreeBSD-amd64.tar.gz` and `LunaONE-V0.4-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
+The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V0.5-FreeBSD-amd64.tar.gz` and `LunaONE-V0.5-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
 
 Install the build and runtime dependencies with `pkg` as root.
 
@@ -49,7 +49,7 @@ The current archives were cross-built from a FreeBSD 14.4 sysroot with clang and
 
 ## Windows
 
-Extract `LunaONE-V0.4-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V0.4-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
+Extract `LunaONE-V0.5-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V0.5-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
 
 Choose the country for your Amazon account, create a code and scan the QR to open the Amazon confirmation page. Return to LunaONE after confirming. The window loads the catalog, searches Luna by title and can explore linked collections for more titles. Use **Se déconnecter** to remove the saved account from the PC.
 
@@ -84,10 +84,24 @@ The Windows, Linux and FreeBSD windows show the Google TV library. The layout, p
 | Section (Top 10, Reprendre, Tous les jeux) | Click the section icons | LB or RB, pressed alone |
 | Cancel a game launch | Click **Annuler le lancement du jeu**, then **Oui** | B |
 | Search keyboard | Type in the field | LB + LT + RB + RT (L1 + L2 + R1 + R2) |
-| Full screen | F11 (Alt + Enter on Windows, ⌃⌘F on Mac) or the maximize button of the title bar; Esc returns to the window | |
-| Leave a game | Close the game window; Esc in a window | LS + RS + RB (L3 + R3 + R1) |
+| Full screen | F11 (Alt + Enter on Windows, ⌃⌘F on Mac) or the maximize button of the title bar; in the library and on the launch screen, Esc returns to the window | |
+| Leave a game | Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac), or close the game window | LS + RS + RB (L3 + R3 + R1) |
+| Free the mouse in a game | Ctrl + Alt + Shift + Z (⌃⌥⇧Z on Mac); a click in the picture captures it again | |
 
-Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them through SDL2. Windows links SDL 2.32.10 statically from `third_party/sdl2`, and Linux and FreeBSD use the system's SDL2. SDL recognizes Xbox pads, PlayStation DualShock 4 and DualSense, Nintendo Pro Controllers and Joy-Con, and 8BitDo pads. 8BitDo pads work in X-input mode like an Xbox pad, in Switch mode like a Pro Controller, and in D-input mode through SDL's mappings for 17 models. A, B, X and Y follow the button positions, as on the Mac: the bottom button is A, even where a Nintendo or 8BitDo pad prints B on it. The hints show the labels printed on the pad in hand. The keyboard, the mouse and the on-screen keyboard drive the library before a game starts, for example to search for a game. In a game session, only the controller reaches Luna. There, the keyboard and mouse only switch full screen and leave the game. Keyboard and mouse input in game is in progress.
+Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them through SDL2. Windows links SDL 2.32.10 statically from `third_party/sdl2`, and Linux and FreeBSD use the system's SDL2. SDL recognizes Xbox pads, PlayStation DualShock 4 and DualSense, Nintendo Pro Controllers and Joy-Con, and 8BitDo pads. 8BitDo pads work in X-input mode like an Xbox pad, in Switch mode like a Pro Controller, and in D-input mode through SDL's mappings for 17 models. A, B, X and Y follow the button positions, as on the Mac: the bottom button is A, even where a Nintendo or 8BitDo pad prints B on it. The hints show the labels printed on the pad in hand. The keyboard, the mouse and the on-screen keyboard drive the library, for example to search for a game.
+
+### Keyboard and mouse in game
+
+Once the game shows, LunaONE sends the keyboard and the mouse to Luna as Luna's web client does (`proto.dcv.input.ClientMessage` on the `inputChannel`, encoded in `app/src/input/luna_input_encoder.cpp`):
+
+- keys by name, as a browser's `KeyboardEvent.key` (`a`, `A`, `Enter`, `ArrowUp`, `Shift`…), with their location (left, right, keypad), including Esc;
+- mouse buttons 1 to 5 (left, middle, right, back, forward), the wheel at 120 per notch, and movements in pixels with the position in percent of the picture, at most every 8 ms.
+
+When the game asks for a captured mouse (Luna's pointer mode, as in first-person games), LunaONE hides the cursor, keeps it in the window and sends only movements: macOS detaches the cursor from the mouse, Windows reads raw input and keeps the cursor inside the window, and the GTK client grabs the pointer and brings it back to the middle of the picture on X11. On Wayland the grab works but the pointer cannot be moved back, so it stops at the screen edges. Ctrl + Alt + Shift + Z (⌃⌥⇧Z on Mac) frees the mouse; a click in the picture captures it again. When the window loses focus, LunaONE releases the captured mouse and every key and button still held.
+
+A connected controller takes priority. While a controller is plugged in, the keyboard and the mouse stop reaching the game, the mouse is not captured, and keys still held are released; they come back as soon as the controller is unplugged. LunaONE's own shortcuts keep working.
+
+LunaONE keeps a few keys for itself: F11 (and Alt + Enter, ⌃⌘F) for full screen, Ctrl + Alt + Shift + Q (⌃⌥⇧Q) to leave the game, Alt + F4 on Windows, and the ⌘ shortcuts on Mac. The Windows and Command keys stay on the computer: they are the Windows key of Luna's cloud PC. The input channel does not retransmit, so LunaONE sends each key and button release twice.
 
 **Profil de qualité** in Réglages › Général sets the H.264 profile, picture and sound together: Faible (Baseline, 720p 30 FPS), Moyen (Main, 720p 60 FPS), Élevé (High, 1080p 60 FPS), Ultra (High, 1080p 60 FPS, full-rate audio), Automatique (follows the screen) or Personnalisé (the rows of Réglages avancés). Luna's server has so far always answered with Constrained Baseline. Transport-wide arrival feedback stays on the Mac only: on the Google TV over Wi-Fi it raised losses and picture delay without raising the bitrate.
 
@@ -164,3 +178,15 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 | Windows | LLVM-MinGW built the x64 and ARM64 apps with the update code (`tar.exe` unpacking, `*.lunaone-old` files, `--after-update`). The archives hold the same files as before. The update itself still needs a run on a Windows PC. |
 | Android | The V0.4 APK has version code 13 and the certificate of the earlier versions. It declares `REQUEST_INSTALL_PACKAGES` and `UpdateProvider`, and its native library holds the update functions for both ABIs. The update itself still needs a run on a device. |
 | iPhone and iPad | The V0.4 IPA reports a new version and links to GitHub. |
+
+## LunaONE validation on 2026-12-01 (V0.5)
+
+| Check | Result |
+| --- | --- |
+| Keyboard and mouse on macOS | The user played a game with the keyboard and the mouse on a Mac and confirmed that they work in game. |
+| Input encoding | `keyboard_mouse_input` checks the key, button, motion, wheel and pointer-mode messages field by field against the layout of Luna's web client. |
+| macOS | The universal V0.5 app passed all 14 CTest suites. |
+| Linux | The Alpine ARM64 V0.5 build passed all 14 CTest suites. |
+| Windows | LLVM-MinGW built the x64 and ARM64 apps with the keyboard, raw-input mouse and controller priority code. The archives hold the same files as before. Keyboard and mouse still need a run on a Windows PC. |
+| FreeBSD | The amd64 and aarch64 archives were built from the FreeBSD 14.4 sysroot (libc++ 19), and every dynamic symbol resolves. The new ones are GTK's pointer grab and warp calls. |
+| Translations | All 378 interface texts have all 11 languages; about a hundred texts that showed in French or English are now translated. |

@@ -90,11 +90,41 @@ constexpr GamepadState ApplyControllerOptions(GamepadState state, ControllerOpti
 //   Les axes vont de 0 à 65534 (32767 au repos), Y croissant vers le haut comme XInput.
 //   champ 36 = message vide envoyé une fois à l'ouverture du canal.
 // À confirmer : échelle des gâchettes (non capturées).
+// Keyboard and mouse, as the Luna web client sends them (proto.dcv.input
+// ClientMessage on the inputChannel):
+//   100/101 = key down/up { 1: key as a browser's KeyboardEvent.key ("a",
+//             "A", "Enter", "ArrowUp", "Shift"…), 2: location, 8: timing }
+//   50/51   = mouse button press/release { 1: button, 8: timing }
+//   35      = pointer motion { 3/4: relative x/y in pixels, 5/6: position in
+//             percent of the picture, 8: timing }
+//   60      = wheel { 1: axis (0 x, 1 y), 2: value, 120 per notch, positive
+//             down or right, 8: timing }
+//   36      = acknowledgement of a pointer mode the server asked to confirm
+enum class KeyLocation : std::uint8_t { Standard = 0, Left = 1, Right = 2, Numpad = 3 };
+
+// Buttons as the web client numbers them.
+enum MouseButton : std::uint8_t
+{
+    kMouseLeft = 1,
+    kMouseMiddle = 2,
+    kMouseRight = 3,
+    kMouseBack = 4,
+    kMouseForward = 5,
+};
+
+constexpr int kWheelNotch = 120;
+
 class LunaInputEncoder
 {
   public:
     std::vector<std::uint8_t> EncodeGamepad(const GamepadState& state);
     static std::vector<std::uint8_t> EncodeInputReady();
+    static std::vector<std::uint8_t> EncodeKey(const std::string& key, KeyLocation location, bool down);
+    static std::vector<std::uint8_t> EncodeMouseButton(int button, bool down);
+    static std::vector<std::uint8_t> EncodeMouseMotion(int dx, int dy, double x_percent, double y_percent);
+    // axis 0 = horizontal, 1 = vertical.
+    static std::vector<std::uint8_t> EncodeMouseWheel(int axis, int value);
+    static std::vector<std::uint8_t> EncodePointerModeAck();
 
     // Canaux créés par le client, dans l'ordre des identifiants SCTP 1 et 3.
     static const std::string& InputChannelLabel();
@@ -105,6 +135,18 @@ class LunaInputEncoder
   private:
     std::uint32_t sequence_ = 0;
 };
+
+// The server's pointer mode (inputChannel ServerMessage field 35): in relative
+// mode the game wants a captured mouse that only reports movements, as
+// first-person games do; otherwise the cursor stays visible.
+struct PointerMode
+{
+    bool relative = false;
+    bool request_ack = false;
+};
+// Messages from the server start with a 16-byte header, as on the client
+// message channel. False when `data` holds no pointer mode.
+bool ParsePointerMode(const std::uint8_t* data, std::size_t size, PointerMode& out);
 
 // Conversion d'un axe Borealis [-1, 1] vers l'échelle XInput.
 std::int16_t AxisToXInput(float value);

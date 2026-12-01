@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 0.4 LANGUAGES C CXX)
+project(LunaONE VERSION 0.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -286,7 +286,8 @@ if(LUNACORE_BUILD_MACOS_PLAYER OR LUNACORE_BUILD_IPADOS_APP)
 endif()
 
 if(LUNACORE_BUILD_MACOS_PLAYER)
-    add_library(lunaone_macos_player STATIC app/apple/macos_player.mm app/apple/macos_window.mm)
+    add_library(lunaone_macos_player STATIC app/apple/macos_player.mm app/apple/macos_window.mm
+        app/apple/macos_keyboard_mouse.mm)
     target_compile_options(lunaone_macos_player PRIVATE -fobjc-arc)
     find_library(LUNACORE_AppKit AppKit REQUIRED)
     target_link_libraries(lunaone_macos_player PUBLIC lunaone_apple_media PRIVATE ${LUNACORE_AppKit})
@@ -337,7 +338,7 @@ if(LUNACORE_BUILD_IPADOS_APP)
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "12"
+        MACOSX_BUNDLE_BUNDLE_VERSION "13"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

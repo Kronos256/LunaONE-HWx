@@ -8,6 +8,7 @@
 #include "fullscreen.hpp"
 #include "../desktop/sdl_controllers.hpp"
 #include "video_decoder.hpp"
+#include "keyboard_mouse.hpp"
 #include "artwork.hpp"
 #include "stream/launch_status.hpp"
 #include "core/runtime_journal.hpp"
@@ -263,6 +264,7 @@ class Player
 
     ~Player()
     {
+        Capture(false);
         StopInput();
         if (cleanup_.joinable())
             cleanup_.join();
@@ -284,10 +286,10 @@ class Player
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = player_class;
         if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-            throw std::runtime_error("Impossible d’enregistrer la fenêtre du lecteur.");
+            throw std::runtime_error(lunanx::Tr("Impossible d’ouvrir le lecteur LunaONE."));
         if (!CreateWindowExW(0, player_class, title_.c_str(), WS_OVERLAPPEDWINDOW,
                              CW_USEDEFAULT, CW_USEDEFAULT, 1040, 620, owner_, nullptr, instance, this))
-            throw std::runtime_error("Impossible d’ouvrir le lecteur LunaONE.");
+            throw std::runtime_error(lunanx::Tr("Impossible d’ouvrir le lecteur LunaONE."));
 
         if (!cover_url_.empty())
             cover_download_ = std::async(std::launch::async, [address = cover_url_] {
@@ -309,7 +311,7 @@ class Player
                 PostMessageW(target, new_frame, 0, 0);
         }, lunanx::ResolvedPlaybackPreferences(lunanx::LoadPlaybackPreferences()).fps);
         if (!SetTimer(window_, 1, 10, nullptr))
-            throw std::runtime_error("Impossible de démarrer la lecture LunaONE.");
+            throw std::runtime_error(lunanx::Tr("Impossible de démarrer la lecture LunaONE."));
         EnableWindow(owner_, FALSE);
         ShowWindow(window_, SW_SHOW);
         if (lunanx::LoadPlaybackPreferences().fullscreen) SetFullscreen(true);
@@ -353,32 +355,77 @@ class Player
                     self->ConfirmCancel();
                     return 0;
                 }
+                if (self->MouseButton(lunanx::input::kMouseLeft, true)) return 0;
                 break;
             }
+            // Keyboard and mouse go to the game once it shows, as on Luna's web client.
+            case WM_LBUTTONUP: if (self->MouseButton(lunanx::input::kMouseLeft, false)) return 0; break;
+            case WM_RBUTTONDOWN: if (self->MouseButton(lunanx::input::kMouseRight, true)) return 0; break;
+            case WM_RBUTTONUP: if (self->MouseButton(lunanx::input::kMouseRight, false)) return 0; break;
+            case WM_MBUTTONDOWN: if (self->MouseButton(lunanx::input::kMouseMiddle, true)) return 0; break;
+            case WM_MBUTTONUP: if (self->MouseButton(lunanx::input::kMouseMiddle, false)) return 0; break;
+            case WM_XBUTTONDOWN:
+            case WM_XBUTTONUP:
+                if (self->MouseButton(GET_XBUTTON_WPARAM(wparam) == XBUTTON1 ? lunanx::input::kMouseBack
+                                                                             : lunanx::input::kMouseForward,
+                                      message == WM_XBUTTONDOWN))
+                    return TRUE;
+                break;
+            case WM_MOUSEMOVE: self->MouseMove(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)); break;
+            // Windows counts up and right as positive; Luna counts down and right.
+            case WM_MOUSEWHEEL: if (self->Wheel(0, -GET_WHEEL_DELTA_WPARAM(wparam))) return 0; break;
+            case WM_MOUSEHWHEEL: if (self->Wheel(GET_WHEEL_DELTA_WPARAM(wparam), 0)) return TRUE; break;
+            case WM_INPUT: self->RawMotion(reinterpret_cast<HRAWINPUT>(lparam)); break;
+            case WM_SETCURSOR:
+                if (LOWORD(lparam) == HTCLIENT && self->captured_)
+                {
+                    SetCursor(nullptr);
+                    return TRUE;
+                }
+                break;
+            case WM_KILLFOCUS: self->LoseFocus(); break;
             case WM_SIZE: InvalidateRect(window, nullptr, FALSE); return 0;
             case WM_ERASEBKGND: return 1;
             case WM_TIMER: self->Tick(); return 0;
             case WM_CLOSE: self->Finish(); return 0;
             case WM_KEYDOWN:
-                // F11 switches full screen; Esc leaves it, and in a window ends the game.
-                if (wparam == VK_F11)
-                {
-                    self->ToggleFullscreen();
-                    return 0;
-                }
-                if (wparam == VK_ESCAPE)
-                {
-                    if (self->fullscreen_) self->ToggleFullscreen();
-                    else self->Finish();
-                    return 0;
-                }
-                break;
             case WM_SYSKEYDOWN:
-                if (wparam == VK_RETURN)
+                // F11 and Alt+Enter switch full screen. Before the game shows,
+                // Esc leaves full screen, and in a window ends the game; then
+                // every key goes to the game, but Ctrl+Alt+Shift+Q leaves it,
+                // Ctrl+Alt+Shift+Z frees the mouse and Alt+F4 closes the window.
+                if (wparam == VK_F11 || (message == WM_SYSKEYDOWN && wparam == VK_RETURN))
                 {
                     self->ToggleFullscreen();
                     return 0;
                 }
+                if (!self->Playing())
+                {
+                    if (message == WM_KEYDOWN && wparam == VK_ESCAPE)
+                    {
+                        if (self->fullscreen_) self->ToggleFullscreen();
+                        else self->Finish();
+                        return 0;
+                    }
+                    break;
+                }
+                if (IsLunaShortcut(wparam, 'q'))
+                {
+                    self->Finish();
+                    return 0;
+                }
+                if (IsLunaShortcut(wparam, 'z'))
+                {
+                    self->FreeMouse();
+                    return 0;
+                }
+                if (message == WM_SYSKEYDOWN && wparam == VK_F4)
+                    break;
+                if (self->Key(wparam, lparam, true)) return 0;
+                break;
+            case WM_KEYUP:
+            case WM_SYSKEYUP:
+                if (self->Playing() && self->Key(wparam, lparam, false)) return 0;
                 break;
             case WM_SYSCOMMAND:
                 if (IsMaximizeCommand(wparam))
@@ -424,10 +471,135 @@ class Player
         lunanx::SavePlaybackPreferences(preferences);
     }
 
+    bool Playing() const { return !launching_.load() && displayed_ > 0 && !stopping_; }
+
+    bool Key(WPARAM vk, LPARAM lparam, bool down)
+    {
+        std::string key;
+        lunanx::input::KeyLocation location;
+        if (!LunaKey(vk, lparam, key, location)) return false;
+        session_.SendKey(key, location, down);
+        return true;
+    }
+
+    // Position in percent of the picture, which Paint keeps in shape and centered.
+    std::pair<double, double> Percent(int x, int y) const
+    {
+        RECT bounds{};
+        GetClientRect(window_, &bounds);
+        const double width = displayed_frame_ ? displayed_frame_->width : 16;
+        const double height = displayed_frame_ ? displayed_frame_->height : 9;
+        const double scale = std::min(bounds.right / width, bounds.bottom / height);
+        const double shown_width = width * scale, shown_height = height * scale;
+        if (shown_width <= 0 || shown_height <= 0) return {50, 50};
+        return {(x - (bounds.right - shown_width) / 2) / shown_width * 100,
+                (y - (bounds.bottom - shown_height) / 2) / shown_height * 100};
+    }
+
+    bool MouseButton(int button, bool down)
+    {
+        if (!Playing()) return false;
+        // A game with a captured mouse takes it back with the click.
+        if (down && session_.PointerRelative() && !captured_)
+        {
+            freed_ = false;
+            Capture(true);
+            return true;
+        }
+        if (down) SetCapture(window_);
+        else if (GetCapture() == window_) ReleaseCapture();
+        session_.SendMouseButton(button, down);
+        return true;
+    }
+
+    void MouseMove(int x, int y)
+    {
+        const int dx = have_mouse_ ? x - mouse_x_ : 0, dy = have_mouse_ ? y - mouse_y_ : 0;
+        mouse_x_ = x;
+        mouse_y_ = y;
+        have_mouse_ = true;
+        // A captured mouse reports its movements through raw input.
+        if (!Playing() || captured_) return;
+        const auto [x_percent, y_percent] = Percent(x, y);
+        session_.SendMouseMotion(dx, dy, x_percent, y_percent);
+    }
+
+    bool Wheel(int dx, int dy)
+    {
+        if (!Playing()) return false;
+        session_.SendMouseWheel(dx, dy);
+        return true;
+    }
+
+    void RawMotion(HRAWINPUT handle)
+    {
+        if (!captured_ || !Playing()) return;
+        RAWINPUT input{};
+        UINT size = sizeof input;
+        if (GetRawInputData(handle, RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1) ||
+            input.header.dwType != RIM_TYPEMOUSE || (input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
+            return;
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        ScreenToClient(window_, &cursor);
+        const auto [x_percent, y_percent] = Percent(cursor.x, cursor.y);
+        session_.SendMouseMotion(input.data.mouse.lLastX, input.data.mouse.lLastY, x_percent, y_percent);
+    }
+
+    // A captured mouse is hidden, kept inside the window, and read as raw
+    // movements, as first-person games ask.
+    void Capture(bool capture)
+    {
+        if (capture == captured_ || !window_) return;
+        captured_ = capture;
+        RAWINPUTDEVICE mouse{1, 2, capture ? 0u : static_cast<DWORD>(RIDEV_REMOVE), capture ? window_ : nullptr};
+        RegisterRawInputDevices(&mouse, 1, sizeof mouse);
+        if (capture)
+        {
+            ClipToWindow();
+            SetCursor(nullptr);
+        }
+        else
+        {
+            ClipCursor(nullptr);
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        }
+    }
+
+    void ClipToWindow()
+    {
+        RECT client{};
+        GetClientRect(window_, &client);
+        MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&client), 2);
+        ClipCursor(&client);
+    }
+
+    void FreeMouse()
+    {
+        freed_ = captured_;
+        if (freed_) Capture(false);
+    }
+
+    // Keys still held when the window loses focus would stay held in the game.
+    void LoseFocus()
+    {
+        session_.ReleaseKeyboardMouse();
+        Capture(false);
+    }
+
     void Tick()
     {
         if (stopping_)
             return;
+        {
+            const bool focused = GetForegroundWindow() == window_;
+            if (!focused && focused_) LoseFocus();
+            focused_ = focused;
+            const bool relative = session_.PointerRelative();
+            if (!relative) freed_ = false;
+            Capture(focused && relative && !freed_ && Playing());
+            if (captured_) ClipToWindow();
+        }
         if (auto error = video_->Error(); !error.empty())
         {
             error_ = std::move(error);
@@ -457,7 +629,7 @@ class Player
                 video_arrival_ = now;
             if (video_arrival_ != Clock::time_point{} && now - video_arrival_ > 12s)
             {
-                error_ = "Le flux vidéo est reçu, mais le décodeur Windows n’a affiché aucune image.";
+                error_ = lunanx::Tr("Le flux vidéo est reçu, mais le décodeur Windows n’a affiché aucune image.");
                 Finish();
                 return;
             }
@@ -513,11 +685,14 @@ class Player
             while (input_running_.load())
             {
                 lunanx::input::GamepadState pad;
-                if (controllers.Read(pad))
+                const bool connected = controllers.Read(pad);
+                if (connected)
                 {
                     controller_seen_ = true;
                     family_ = controllers.Family();
                 }
+                // A controller takes priority over the keyboard and the mouse.
+                session_.SetControllerConnected(connected);
                 // The confirmation box of the launch screen belongs to the window too.
                 const HWND box = GetWindow(target, GW_ENABLEDPOPUP);
                 const HWND foreground = GetForegroundWindow();
@@ -578,6 +753,7 @@ class Player
     {
         if (stopping_)
             return;
+        Capture(false);
         stopping_ = true;
         KillTimer(window_, 1);
         StopInput();
@@ -587,7 +763,7 @@ class Player
             DestroyWindow(window_);
             return;
         }
-        paint_status_ = L"Fin de la partie…";
+        paint_status_ = Wide(lunanx::Tr("Fin de la partie…"));
         displayed_frame_.reset();
         InvalidateRect(window_, nullptr, FALSE);
         const HWND target = window_;
@@ -794,6 +970,10 @@ class Player
     // The labels of the pad in hand, for the launch screen's question.
     std::atomic<lunanx::input::ControllerFamily> family_{lunanx::input::ControllerFamily::Xbox};
     bool audio_warning_ = false, started_ = false, stopping_ = false;
+    // The mouse in the game: captured for games that ask for it, unless
+    // Ctrl+Alt+Shift+Z freed it; the last position gives movements.
+    bool captured_ = false, freed_ = false, focused_ = true, have_mouse_ = false;
+    int mouse_x_ = 0, mouse_y_ = 0;
     std::string error_;
 };
 } // namespace

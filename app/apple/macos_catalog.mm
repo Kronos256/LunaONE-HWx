@@ -1958,7 +1958,9 @@ struct SettingsCategory
     const auto family = lunaone::apple::ControllerFamilyOf(lunaone::apple::ActiveGamepad());
     for (const auto& note : {lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)}),
                              lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}),
-                             lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)})})
+                             lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}),
+                             lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
+                                              {"⌃⌥⇧Q", "⌃⌥⇧Z"})})
     {
         SettingsEntry entry;
         entry.kind = 3;

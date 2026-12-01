@@ -539,7 +539,7 @@ public final class MainActivity extends Activity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(verificationUrl)));
                 } catch (ActivityNotFoundException error) {
-                    setStatus("Ouvre cette page sur un autre appareil. " + verificationUrl);
+                    setStatus(t("Ouvre cette page sur un autre appareil.") + " " + verificationUrl);
                 }
             }));
             LinearLayout.LayoutParams panelLayout = new LinearLayout.LayoutParams(-1, -2);

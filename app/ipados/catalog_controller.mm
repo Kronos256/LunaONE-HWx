@@ -919,7 +919,7 @@ Catalog FetchCatalog(DeviceRegistration registration)
     {
         [self showState:nil detail:nil];
         [self exploreCatalog];
-        auto alert = [UIAlertController alertControllerWithTitle:@"Catalogue indisponible" message:error
+        auto alert = [UIAlertController alertControllerWithTitle:Localized(@"Catalogue indisponible") message:error
                                                      preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -1043,11 +1043,11 @@ Catalog FetchCatalog(DeviceRegistration registration)
 
 - (void)confirmSignOut
 {
-    auto alert = [UIAlertController alertControllerWithTitle:@"Se déconnecter de LunaONE ?"
+    auto alert = [UIAlertController alertControllerWithTitle:Localized(@"Se déconnecter de LunaONE ?")
                                                     message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:Localized(@"Annuler") style:UIAlertActionStyleCancel handler:nil]];
     __weak LunaCatalogController* weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive
+    [alert addAction:[UIAlertAction actionWithTitle:Localized(@"Se déconnecter") style:UIAlertActionStyleDestructive
                                           handler:^(UIAlertAction*) { [weakSelf signOut]; }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1172,11 +1172,11 @@ Catalog FetchCatalog(DeviceRegistration registration)
     {
         auto empty = Label(UIFontTextStyleBody, UIColor.secondaryLabelColor);
         if (_query.length == 0)
-            empty.text = @"Le catalogue est vide.";
+            empty.text = Localized(@"Le catalogue est vide.");
         else if (_searching)
             empty.text = @"Recherche sur Amazon Luna…";
         else
-            empty.text = _searchFailed ? @"Recherche Luna indisponible." : @"Aucun jeu correspondant.";
+            empty.text = Localized(_searchFailed ? @"Recherche Luna indisponible." : @"Aucun jeu correspondant.");
         empty.textAlignment = NSTextAlignmentCenter;
         _grid.backgroundView = empty;
     }

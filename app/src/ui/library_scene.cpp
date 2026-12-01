@@ -1324,7 +1324,9 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
     // The shortcuts, named for the controller in hand.
     for (auto note : {TrFormat("Quitter une partie : {}", {input::ExitChordName(family_)}),
                       TrFormat("Clavier virtuel : {}", {input::KeyboardChordName(family_)}),
-                      TrFormat("Infos techniques en jeu : {}", {input::OverlayChordName(family_)})})
+                      TrFormat("Infos techniques en jeu : {}", {input::OverlayChordName(family_)}),
+                      TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
+                               {"Ctrl+Alt+Shift+Q", "Ctrl+Alt+Shift+Z"})})
         controller.rows.push_back({std::move(note), {}, 3});
     categories.push_back(std::move(controller));
     categories.push_back(section(PlaybackSection::Advanced, "display"));

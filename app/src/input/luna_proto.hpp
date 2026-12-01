@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,26 @@ class ProtoWriter
     ProtoWriter& String(std::uint32_t field, const std::string& value)
     {
         return Bytes(field, reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+    }
+
+    // A double (wire type 1, little-endian), omitted when zero as proto3 does.
+    ProtoWriter& Double(std::uint32_t field, double value)
+    {
+        if (value == 0)
+            return *this;
+        Key(field, 1);
+        std::uint64_t bits = 0;
+        static_assert(sizeof bits == sizeof value);
+        std::memcpy(&bits, &value, sizeof bits);
+        for (int i = 0; i < 8; ++i)
+            out_.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+        return *this;
+    }
+
+    // A signed 32-bit value as protobuf int32: negative ones take ten bytes.
+    ProtoWriter& Int32(std::uint32_t field, std::int32_t value)
+    {
+        return Varint(field, static_cast<std::uint64_t>(static_cast<std::int64_t>(value)));
     }
 
     // Sous-message, écrit même vide (le navigateur envoie certains messages vides).

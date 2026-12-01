@@ -19,6 +19,7 @@
 
 #include "core/runtime_journal.hpp"
 #include "core/playback_preferences.hpp"
+#include "core/i18n.hpp"
 
 namespace lunaone::windows
 {
@@ -39,7 +40,8 @@ void Check(HRESULT hr, const char* operation)
     {
         char code[16]{};
         std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(static_cast<DWORD>(hr)));
-        throw Error(std::string(operation) + " (" + code + ").");
+        // The step and code are technical details, in English for every language.
+        throw Error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (" + operation + ", " + code + ")");
     }
 }
 
@@ -48,18 +50,18 @@ class MediaFoundation
   public:
     MediaFoundation()
     {
-        Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "Initialisation de COM");
+        Check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "COM initialization");
         try
         {
             module_ = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!module_)
-                throw std::runtime_error("Media Foundation est indisponible. Vérifie que les composants multimédias Windows sont installés.");
+                throw std::runtime_error(lunanx::Tr("Media Foundation est indisponible. Vérifie que les composants multimédias Windows sont installés."));
             const auto startup = Load<decltype(&MFStartup)>("MFStartup");
             shutdown = Load<decltype(&MFShutdown)>("MFShutdown");
             media_type = Load<decltype(&MFCreateMediaType)>("MFCreateMediaType");
             sample = Load<decltype(&MFCreateSample)>("MFCreateSample");
             aligned_buffer = Load<decltype(&MFCreateAlignedMemoryBuffer)>("MFCreateAlignedMemoryBuffer");
-            Check(startup(MF_VERSION, MFSTARTUP_LITE), "Initialisation de Media Foundation");
+            Check(startup(MF_VERSION, MFSTARTUP_LITE), "Media Foundation startup");
         }
         catch (...)
         {
@@ -85,7 +87,7 @@ class MediaFoundation
     {
         const auto address = GetProcAddress(module_, name);
         if (!address)
-            throw std::runtime_error(std::string("Fonction Media Foundation indisponible ") + name);
+            throw std::runtime_error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (" + name + ")");
         return reinterpret_cast<Function>(address);
     }
 
@@ -100,7 +102,7 @@ class Transform
         : system_(system), ready_(ready), compatibility_(compatibility)
     {
         Check(CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr, CLSCTX_INPROC_SERVER,
-                               IID_PPV_ARGS(decoder_.GetAddressOf())), "Ouverture du décodeur H.264 Windows");
+                               IID_PPV_ARGS(decoder_.GetAddressOf())), "Windows H.264 decoder creation");
         ComPtr<IMFAttributes> attributes;
         if (SUCCEEDED(decoder_->GetAttributes(attributes.GetAddressOf())))
         {
@@ -111,31 +113,31 @@ class Transform
         }
 
         ComPtr<IMFMediaType> type;
-        Check(system_.media_type(type.GetAddressOf()), "Création du format vidéo");
-        Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video), "Configuration du type vidéo");
-        Check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264), "Configuration H.264");
+        Check(system_.media_type(type.GetAddressOf()), "video type creation");
+        Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video), "video type setup");
+        Check(type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264), "H.264 setup");
         // Start with the dimensions and frame rate requested from Luna. The MFT can
         // still signal a different output size once it has read the SPS.
         const auto profile = lunanx::PlaybackDisplay(lunanx::LoadPlaybackPreferences());
-        Check(MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, profile.width, profile.height), "Taille d’entrée H.264");
+        Check(MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, profile.width, profile.height), "H.264 input size");
         fps_ = profile.fps;
-        Check(MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps_, 1), "Cadence d’entrée H.264");
-        Check(MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "Rapport de pixel H.264");
+        Check(MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps_, 1), "H.264 input frame rate");
+        Check(MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "H.264 pixel aspect ratio");
         Check(type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive),
-              "Configuration du balayage vidéo");
-        Check(decoder_->SetInputType(0, type.Get(), 0), "Configuration de l’entrée H.264");
+              "video scan setup");
+        Check(decoder_->SetInputType(0, type.Get(), 0), "H.264 input setup");
         SelectOutput();
-        Check(decoder_->GetInputStreamInfo(0, &input_), "Configuration des tampons H.264");
-        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0), "Préparation du décodeur");
-        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "Démarrage du décodeur");
+        Check(decoder_->GetInputStreamInfo(0, &input_), "H.264 buffer setup");
+        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0), "decoder preparation");
+        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "decoder start");
     }
 
     void Reset()
     {
         if (first_packet_)
             return;
-        Check(decoder_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0), "Réinitialisation du décodeur");
-        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "Démarrage du décodeur");
+        Check(decoder_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0), "decoder reset");
+        Check(decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0), "decoder start");
         first_packet_ = true;
     }
 
@@ -145,19 +147,19 @@ class Transform
             first_timestamp_ = timestamp;
         ComPtr<IMFSample> sample;
         ComPtr<IMFMediaBuffer> buffer;
-        Check(system_.sample(sample.GetAddressOf()), "Création de l’échantillon H.264");
+        Check(system_.sample(sample.GetAddressOf()), "H.264 sample creation");
         Check(system_.aligned_buffer(std::max<DWORD>(input_.cbSize, static_cast<DWORD>(bytes.size())),
               input_.cbAlignment ? input_.cbAlignment - 1 : 0, buffer.GetAddressOf()),
-              "Allocation de l’échantillon H.264");
+              "H.264 sample allocation");
         BYTE* data;
-        Check(buffer->Lock(&data, nullptr, nullptr), "Accès à l’échantillon H.264");
+        Check(buffer->Lock(&data, nullptr, nullptr), "H.264 sample access");
         std::memcpy(data, bytes.data(), bytes.size());
         buffer->Unlock();
-        Check(buffer->SetCurrentLength(static_cast<DWORD>(bytes.size())), "Taille de l’échantillon H.264");
-        Check(sample->AddBuffer(buffer.Get()), "Assemblage de l’échantillon H.264");
+        Check(buffer->SetCurrentLength(static_cast<DWORD>(bytes.size())), "H.264 sample size");
+        Check(sample->AddBuffer(buffer.Get()), "H.264 sample assembly");
         const auto ticks = static_cast<std::int32_t>(timestamp - first_timestamp_);
-        Check(sample->SetSampleTime(static_cast<LONGLONG>(ticks) * 10'000'000 / 90'000), "Horodatage H.264");
-        Check(sample->SetSampleDuration(10'000'000 / fps_), "Durée de l’échantillon H.264");
+        Check(sample->SetSampleTime(static_cast<LONGLONG>(ticks) * 10'000'000 / 90'000), "H.264 timestamp");
+        Check(sample->SetSampleDuration(10'000'000 / fps_), "H.264 sample duration");
         if (keyframe)
             sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
         if (first_packet_)
@@ -169,7 +171,7 @@ class Transform
             Drain();
             result = decoder_->ProcessInput(0, sample.Get(), 0);
         }
-        Check(result, "Décodage H.264");
+        Check(result, "H.264 decoding");
         first_packet_ = false;
         Drain();
     }
@@ -186,7 +188,7 @@ class Transform
             const auto result = decoder_->GetOutputAvailableType(0, index, type.GetAddressOf());
             if (result == MF_E_NO_MORE_TYPES)
                 break;
-            Check(result, "Sélection du format vidéo décodé");
+            Check(result, "decoded format selection");
             GUID format{};
             if (FAILED(type->GetGUID(MF_MT_SUBTYPE, &format)))
                 continue;
@@ -201,28 +203,28 @@ class Transform
         if (!selected)
             selected = std::move(fallback);
         if (!selected)
-            throw std::runtime_error("Aucun format de sortie H.264 pris en charge par LunaCore.");
-        Check(decoder_->SetOutputType(0, selected.Get(), 0), "Configuration de la sortie vidéo");
+            throw std::runtime_error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (no supported output format)");
+        Check(decoder_->SetOutputType(0, selected.Get(), 0), "video output setup");
         GUID format{};
-        Check(selected->GetGUID(MF_MT_SUBTYPE, &format), "Format de la sortie vidéo");
+        Check(selected->GetGUID(MF_MT_SUBTYPE, &format), "video output format");
         planar_ = format == MFVideoFormat_YV12;
-        Check(MFGetAttributeSize(selected.Get(), MF_MT_FRAME_SIZE, &width_, &height_), "Dimensions de la vidéo");
+        Check(MFGetAttributeSize(selected.Get(), MF_MT_FRAME_SIZE, &width_, &height_), "video size");
         if (!width_ || !height_ || width_ > 4096 || height_ > 2304 || width_ % 2 || height_ % 2)
-            throw std::runtime_error("Dimensions de sortie vidéo invalides.");
+            throw std::runtime_error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (invalid output size)");
         UINT32 stride = width_;
         selected->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride);
         stride_ = stride >= width_ && stride <= 8192 && stride % 2 == 0 ? stride : width_;
         MFT_OUTPUT_STREAM_INFO output{};
-        Check(decoder_->GetOutputStreamInfo(0, &output), "Configuration des tampons vidéo");
+        Check(decoder_->GetOutputStreamInfo(0, &output), "video buffer setup");
         output_sample_.Reset();
         output_buffer_.Reset();
         if (!(output.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES))
         {
-            Check(system_.sample(output_sample_.GetAddressOf()), "Création de la sortie vidéo");
+            Check(system_.sample(output_sample_.GetAddressOf()), "video output creation");
             const DWORD bytes = std::max<DWORD>(output.cbSize, stride_ * height_ * 3 / 2);
             Check(system_.aligned_buffer(bytes, output.cbAlignment ? output.cbAlignment - 1 : 0,
-                  output_buffer_.GetAddressOf()), "Allocation de la sortie vidéo");
-            Check(output_sample_->AddBuffer(output_buffer_.Get()), "Assemblage de la sortie vidéo");
+                  output_buffer_.GetAddressOf()), "video output allocation");
+            Check(output_sample_->AddBuffer(output_buffer_.Get()), "video output assembly");
         }
         lunanx::LogRuntimeEvent("windows", "decoder_format",
             std::string(planar_ ? "YV12" : "NV12") + " " + std::to_string(width_) + "x" + std::to_string(height_) +
@@ -236,7 +238,7 @@ class Transform
             MFT_OUTPUT_DATA_BUFFER output{};
             output.pSample = output_sample_.Get();
             if (output_buffer_)
-                Check(output_buffer_->SetCurrentLength(0), "Réutilisation du tampon de sortie");
+                Check(output_buffer_->SetCurrentLength(0), "output buffer reuse");
             DWORD status = 0;
             const HRESULT result = decoder_->ProcessOutput(0, 1, &output, &status);
             ComPtr<IMFCollection> events;
@@ -252,8 +254,8 @@ class Transform
                 continue;
             }
             if (result == E_FAIL || result == MF_E_INVALID_STREAM_DATA)
-                Check<DecodeOutputError>(result, "Lecture de l’image décodée");
-            Check(result, "Lecture de l’image décodée");
+                Check<DecodeOutputError>(result, "decoded picture read");
+            Check(result, "decoded picture read");
             if (output.pSample && (output.dwStatus & MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE) != MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE)
                 Publish(output.pSample);
         }
@@ -262,7 +264,7 @@ class Transform
     void Publish(IMFSample* sample)
     {
         ComPtr<IMFMediaBuffer> buffer;
-        Check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()), "Accès au tampon vidéo");
+        Check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()), "video buffer access");
         ComPtr<IMF2DBuffer> planes;
         auto frame = std::make_shared<VideoFrame>();
         frame->width = static_cast<int>(width_);
@@ -271,24 +273,24 @@ class Transform
         if (SUCCEEDED(buffer.As(&planes)))
         {
             DWORD bytes;
-            Check(planes->GetContiguousLength(&bytes), "Taille des plans NV12");
+            Check(planes->GetContiguousLength(&bytes), "NV12 plane size");
             if (bytes < width_ * height_ * 3 / 2)
-                throw std::runtime_error("Image décodée incomplète.");
+                throw std::runtime_error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (incomplete picture)");
             contiguous_.resize(bytes);
-            Check(planes->ContiguousCopyTo(contiguous_.data(), bytes), "Copie des plans vidéo");
+            Check(planes->ContiguousCopyTo(contiguous_.data(), bytes), "video plane copy");
             Convert(contiguous_.data(), width_, *frame);
         }
         else
         {
             BYTE* bytes;
             DWORD count;
-            Check(buffer->Lock(&bytes, nullptr, &count), "Lecture des plans vidéo");
+            Check(buffer->Lock(&bytes, nullptr, &count), "video plane read");
             const UINT32 stride = count >= stride_ * height_ * 3 / 2 ? stride_ : width_;
             if (count >= stride * height_ * 3 / 2)
                 Convert(bytes, stride, *frame);
             buffer->Unlock();
             if (count < stride * height_ * 3 / 2)
-                throw std::runtime_error("Image décodée incomplète.");
+                throw std::runtime_error(lunanx::Tr("Le décodeur vidéo Windows a échoué.") + " (incomplete picture)");
         }
         ready_(std::move(frame));
     }

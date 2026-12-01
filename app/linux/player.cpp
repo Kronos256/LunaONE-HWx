@@ -4,6 +4,7 @@
 #include "../desktop/sdl_controllers.hpp"
 #include "artwork.hpp"
 #include "platform.hpp"
+#include "keyboard_mouse.hpp"
 #include "stream/launch_status.hpp"
 #include "core/i18n.hpp"
 #include "stream/performance_overlay.hpp"
@@ -15,6 +16,10 @@
 #include "webrtc/luna_stream_session.hpp"
 
 #include <SDL.h>
+#include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 #include <opus.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -25,6 +30,7 @@ extern "C" {
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <thread>
@@ -290,6 +296,9 @@ class AudioAndInput
         return lunaone::desktop::ReadControllerState(controller_);
     }
 
+    // A controller is plugged in. Controller thread only.
+    bool Connected() const { return controller_ != nullptr; }
+
     // The labels printed on the pad read last. Controller thread only.
     ControllerFamily Family() const { return family_; }
 
@@ -374,7 +383,83 @@ struct Presentation
     std::atomic<int> launch_answer{0};
     // The labels of the pad in hand, for that question.
     std::atomic<ControllerFamily> family{ControllerFamily::Xbox};
+    std::atomic<bool>* exit_requested = nullptr;
+    // The mouse in the game: captured for games that ask for it, unless
+    // Ctrl+Alt+Shift+Z freed it; the last position gives movements.
+    bool captured = false, freed = false, focused = true, have_mouse = false;
+    // The desktop refused the grab: not retried every tick, only on a click.
+    bool grab_refused = false;
+    double mouse_x = 0, mouse_y = 0, wheel_x = 0, wheel_y = 0;
+
+    // Keyboard and mouse go to the game once it shows, as on Luna's web client.
+    bool Playing() const { return !launching.load() && frame != nullptr; }
 };
+
+// Position in percent of the picture, which the canvas keeps in shape and centered.
+std::pair<double, double> Percent(const Presentation& player, double x, double y)
+{
+    const double width = gtk_widget_get_allocated_width(player.video);
+    const double height = gtk_widget_get_allocated_height(player.video);
+    const double frame_width = player.frame ? player.frame->width : 16, frame_height = player.frame ? player.frame->height : 9;
+    const double factor = std::min(width / frame_width, height / frame_height);
+    const double shown_width = frame_width * factor, shown_height = frame_height * factor;
+    if (shown_width <= 0 || shown_height <= 0) return {50, 50};
+    return {(x - (width - shown_width) / 2) / shown_width * 100, (y - (height - shown_height) / 2) / shown_height * 100};
+}
+
+// X11 lets LunaONE bring the hidden pointer back to the middle of the picture,
+// so that it never stops at a screen edge. Wayland does not allow it.
+void Recenter(Presentation& player)
+{
+#ifdef GDK_WINDOWING_X11
+    auto display = gdk_display_get_default();
+    if (!GDK_IS_X11_DISPLAY(display)) return;
+    auto window = gtk_widget_get_window(player.video);
+    if (!window) return;
+    int left = 0, top = 0;
+    gdk_window_get_origin(window, &left, &top);
+    const int x = gtk_widget_get_allocated_width(player.video) / 2, y = gtk_widget_get_allocated_height(player.video) / 2;
+    gdk_device_warp(gdk_seat_get_pointer(gdk_display_get_default_seat(display)), gdk_window_get_screen(window),
+                    left + x, top + y);
+    player.mouse_x = x;
+    player.mouse_y = y;
+    player.have_mouse = true;
+#else
+    (void)player;
+#endif
+}
+
+// A captured mouse is hidden, grabbed by the game window and only reports
+// movements, as first-person games ask.
+void Capture(Presentation& player, bool capture)
+{
+    if (player.captured == capture || !player.window) return;
+    auto display = gdk_display_get_default();
+    auto seat = gdk_display_get_default_seat(display);
+    if (!capture)
+    {
+        gdk_seat_ungrab(seat);
+        player.captured = false;
+        return;
+    }
+    auto window = gtk_widget_get_window(player.video);
+    if (!window || player.grab_refused) return;
+    auto cursor = gdk_cursor_new_for_display(display, GDK_BLANK_CURSOR);
+    const bool grabbed = gdk_seat_grab(seat, window, GDK_SEAT_CAPABILITY_ALL_POINTING, TRUE, cursor, nullptr,
+                                       nullptr, nullptr) == GDK_GRAB_SUCCESS;
+    if (cursor) g_object_unref(cursor);
+    player.grab_refused = !grabbed;
+    if (!grabbed) return;
+    player.captured = true;
+    Recenter(player);
+}
+
+// Keys still held when the window loses focus would stay held in the game.
+void LoseFocus(Presentation& player)
+{
+    player.session.ReleaseKeyboardMouse();
+    Capture(player, false);
+}
 
 // « Oui » leaves, « Non » (the default) stays on the launch screen.
 void ConfirmCancel(Presentation& player)
@@ -504,18 +589,23 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     })), &state);
     state.cancel = cancel_launch;
     std::atomic<bool> exit_requested{false};
+    state.exit_requested = &exit_requested;
     struct LaunchTimer { Presentation& player; Pic& folded_cover; std::atomic<bool>& exit_requested; };
     LaunchTimer timer_data{state, launch_cover, exit_requested};
     const auto on_close = g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer data) {
         static_cast<Presentation*>(data)->window = nullptr;
         gtk_main_quit();
     }), &state);
-    // F11 switches the borderless full screen; Esc leaves it, and in a window
-    // ends the game. The choice is remembered for the next game.
-    g_signal_connect(window, "key-press-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventKey* event, gpointer) -> gboolean {
+    // F11 switches the borderless full screen; the choice is remembered for
+    // the next game. Before the game shows, Esc leaves full screen, and in a
+    // window ends the game. Then every key goes to the game, but
+    // Ctrl+Alt+Shift+Q leaves it and Ctrl+Alt+Shift+Z frees the mouse.
+    g_signal_connect(window, "key-press-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventKey* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
         const auto state = gdk_window_get_state(gtk_widget_get_window(widget));
         const bool fullscreen = (state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
-        if (event->keyval == GDK_KEY_F11 || (event->keyval == GDK_KEY_Escape && fullscreen))
+        const bool playing = player.Playing();
+        if (event->keyval == GDK_KEY_F11 || (!playing && event->keyval == GDK_KEY_Escape && fullscreen))
         {
             if (fullscreen) gtk_window_unfullscreen(GTK_WINDOW(widget));
             else gtk_window_fullscreen(GTK_WINDOW(widget));
@@ -524,10 +614,96 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             lunanx::SavePlaybackPreferences(preferences);
             return TRUE;
         }
-        if (event->keyval != GDK_KEY_Escape) return FALSE;
-        gtk_widget_destroy(widget);
+        if (!playing)
+        {
+            if (event->keyval != GDK_KEY_Escape) return FALSE;
+            gtk_widget_destroy(widget);
+            return TRUE;
+        }
+        if (IsLunaShortcut(event, 'q'))
+        {
+            if (player.exit_requested) player.exit_requested->store(true);
+            return TRUE;
+        }
+        if (IsLunaShortcut(event, 'z'))
+        {
+            player.freed = player.captured;
+            if (player.freed) Capture(player, false);
+            return TRUE;
+        }
+        std::string key;
+        lunanx::input::KeyLocation location;
+        if (!LunaKey(event, key, location)) return FALSE;
+        player.session.SendKey(key, location, true);
         return TRUE;
-    })), nullptr);
+    })), &state);
+    g_signal_connect(window, "key-release-event", G_CALLBACK((+[](GtkWidget*, GdkEventKey* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
+        std::string key;
+        lunanx::input::KeyLocation location;
+        if (!player.Playing() || !LunaKey(event, key, location)) return FALSE;
+        player.session.SendKey(key, location, false);
+        return TRUE;
+    })), &state);
+    g_signal_connect(window, "focus-out-event", G_CALLBACK((+[](GtkWidget*, GdkEventFocus*, gpointer data) -> gboolean {
+        LoseFocus(*static_cast<Presentation*>(data));
+        return FALSE;
+    })), &state);
+    gtk_widget_add_events(canvas, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                                  GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+    g_signal_connect(canvas, "motion-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventMotion* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
+        const double dx = player.have_mouse ? event->x - player.mouse_x : 0;
+        const double dy = player.have_mouse ? event->y - player.mouse_y : 0;
+        player.mouse_x = event->x;
+        player.mouse_y = event->y;
+        player.have_mouse = true;
+        if (!player.Playing()) return FALSE;
+        if (player.captured && (dx != 0 || dy != 0)) Recenter(player);
+        const auto [x_percent, y_percent] = Percent(player, event->x, event->y);
+        player.session.SendMouseMotion(static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)),
+                                       x_percent, y_percent);
+        return TRUE;
+    })), &state);
+    const auto button = +[](GtkWidget*, GdkEventButton* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
+        // GTK repeats double and triple clicks as extra events: the game counts clicks itself.
+        if (!player.Playing() || (event->type != GDK_BUTTON_PRESS && event->type != GDK_BUTTON_RELEASE)) return FALSE;
+        const bool down = event->type == GDK_BUTTON_PRESS;
+        // A game with a captured mouse takes it back with the click.
+        if (down && player.session.PointerRelative() && !player.captured)
+        {
+            player.freed = player.grab_refused = false;
+            Capture(player, true);
+            if (player.captured) return TRUE;
+        }
+        if (const int number = LunaMouseButton(event->button)) player.session.SendMouseButton(number, down);
+        return TRUE;
+    };
+    g_signal_connect(canvas, "button-press-event", G_CALLBACK(button), &state);
+    g_signal_connect(canvas, "button-release-event", G_CALLBACK(button), &state);
+    g_signal_connect(canvas, "scroll-event", G_CALLBACK((+[](GtkWidget*, GdkEventScroll* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
+        if (!player.Playing()) return FALSE;
+        // Luna counts 120 per notch, positive down or right; smooth scrolling counts 1 per notch.
+        double dx = 0, dy = 0;
+        switch (event->direction)
+        {
+        case GDK_SCROLL_UP: dy = -1; break;
+        case GDK_SCROLL_DOWN: dy = 1; break;
+        case GDK_SCROLL_LEFT: dx = -1; break;
+        case GDK_SCROLL_RIGHT: dx = 1; break;
+        default: gdk_event_get_scroll_deltas(reinterpret_cast<GdkEvent*>(event), &dx, &dy); break;
+        }
+        player.wheel_x += dx;
+        player.wheel_y += dy;
+        const int notches_x = static_cast<int>(std::trunc(player.wheel_x));
+        const int notches_y = static_cast<int>(std::trunc(player.wheel_y));
+        player.wheel_x -= notches_x;
+        player.wheel_y -= notches_y;
+        player.session.SendMouseWheel(notches_x * lunanx::input::kWheelNotch, notches_y * lunanx::input::kWheelNotch);
+        return TRUE;
+    })), &state);
     g_signal_connect(window, "window-state-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventWindowState* event, gpointer) -> gboolean {
         if (!MaximizeRequested(event)) return FALSE;
         gtk_window_unmaximize(GTK_WINDOW(widget));
@@ -579,6 +755,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             if (state.launching.load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
                 state.launch_answer = (pressed & lunanx::input::kA) ? 1 : 2;
             state.family = input.Family();
+            session.SetControllerConnected(input.Connected());
             session.SetGamepad(state.overlay.Update(pad));
             std::this_thread::sleep_for(2ms);
         }
@@ -636,6 +813,15 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             gtk_main_quit();
             return G_SOURCE_CONTINUE;
         }
+        if (player.window)
+        {
+            const bool focused = gtk_window_is_active(GTK_WINDOW(player.window));
+            if (!focused && player.focused) LoseFocus(player);
+            player.focused = focused;
+            const bool relative = player.session.PointerRelative();
+            if (!relative) player.freed = player.grab_refused = false;
+            Capture(player, focused && relative && !player.freed && player.Playing());
+        }
         player.overlay.Sample({player.session.Stats().received_bytes, player.displayed});
         const auto now = Clock::now();
         if (!player.frame)
@@ -657,6 +843,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         return G_SOURCE_CONTINUE;
     }, &timer_data);
     gtk_main();
+    Capture(state, false);
     g_source_remove(timer);
     controller.Stop();
     if (state.window)
