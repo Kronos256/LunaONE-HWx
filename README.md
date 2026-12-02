@@ -27,8 +27,9 @@ Play the way you like:
 - **a touch screen**, with a virtual gamepad you can move, resize and hide.
 
 <p align="center">
-  <img src="docs/images/iphone-landscape-gamepad.jpg" width="88%" alt="A racing game on an iPhone held on its side, with the virtual gamepad">
+  <img src="docs/images/freebsd-indiana-jones.jpg" width="92%" alt="Indiana Jones and the Great Circle streaming in 1080p at 60 FPS in a LunaONE window, over the library">
 </p>
+<p align="center"><sub>Indiana Jones and the Great Circle in 1080p at 60 FPS, over the LunaONE library (FreeBSD desktop).</sub></p>
 
 ## Download
 
@@ -64,19 +65,19 @@ The release page explains how to install each one. Once installed, **Settings �
     <td align="center"><sub><b>Search</b> through the whole Luna catalog.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/freebsd-indiana-jones.jpg" alt="Indiana Jones and the Great Circle streaming in 1080p at 60 FPS on FreeBSD"></td>
-    <td><img src="docs/images/android-auto-wrc.jpg" alt="WRC Generations launching on the screen of a car with Android Auto"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Desktop</b>: 1080p at 60 FPS on FreeBSD.</sub></td>
-    <td align="center"><sub><b>Android</b>, even on a car's screen.</sub></td>
-  </tr>
-  <tr>
+    <td><img src="docs/images/iphone-landscape-gamepad.jpg" alt="A racing game on an iPhone held on its side, with the virtual gamepad"></td>
     <td><img src="docs/images/iphone-launch-gamepad.jpg" alt="A game launching on iPhone, with the virtual gamepad already in place"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Virtual gamepad</b> over a racing game on iPhone.</sub></td>
+    <td align="center"><sub><b>Launch</b>: the virtual gamepad is ready before the picture.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/android-auto-wrc.jpg" alt="WRC Generations launching on the screen of a car with Android Auto"></td>
     <td><img src="docs/images/sign-in.jpg" alt="The sign-in screen: account country and the three sign-in steps"></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Launch</b>: the virtual gamepad is ready before the picture.</sub></td>
+    <td align="center"><sub><b>Android</b>, even on a car's screen.</sub></td>
     <td align="center"><sub><b>Sign-in</b> with a QR code, no password typed.</sub></td>
   </tr>
 </table>
@@ -92,7 +93,14 @@ The release page explains how to install each one. Once installed, **Settings �
 | LB · RB · LT · RT | LB · RB · LT · RT | A · E (Q · E in QWERTY) · 1 · 3, or right click · left click |
 | Leave the game | L3 + R3 + RB | Space + Esc |
 
-Prefer real keys for a keyboard-and-mouse PC game? Choose **Settings › Controller › Keyboard in game › Keyboard and mouse**. On touch screens, hold the small gamepad button at the top to move, resize or hide each control.
+Prefer real keys for a keyboard-and-mouse PC game? Choose **Settings › Controller › Keyboard in game › Keyboard and mouse**.
+
+### Virtual gamepad on touch screens
+
+On a phone, a tablet or a touch-screen PC, a virtual gamepad appears over the game.
+- **Show or hide it:** tap the small gamepad button at the top of the screen.
+- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it, pinch it or use **−** / **+** to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). The whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %) are set there too. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
+- **Settings › Controller** sets its size and opacity, or turns it off. A real controller takes over as soon as it is connected.
 
 ## Features
 
