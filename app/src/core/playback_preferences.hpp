@@ -62,6 +62,8 @@ struct PlaybackPreferences
     bool swap_ab = false;
     bool swap_xy = false;
     bool invert_left_y = false;
+    // The D-pad moves the left stick: for handhelds without sticks.
+    bool dpad_as_stick = false;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,

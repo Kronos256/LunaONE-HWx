@@ -85,6 +85,29 @@ int main()
     face.left_y = -32768;
     assert(input::ApplyControllerOptions(face, {false, false, true}).left_y == 32767);
     assert(input::ApplyControllerOptions(face, {}) == face);
+    // The D-pad as the left stick: straight, diagonal, and a stick pushed further wins.
+    {
+        input::GamepadState pad;
+        pad.buttons = input::kDpadUp | input::kA;
+        auto moved = input::ApplyControllerOptions(pad, {false, false, false, true});
+        assert(moved.left_y == 32767 && moved.left_x == 0 && moved.buttons == input::kA);
+        pad.buttons = input::kDpadLeft | input::kDpadDown;
+        moved = input::ApplyControllerOptions(pad, {false, false, false, true});
+        assert(moved.left_x == -23170 && moved.left_y == -23170 && moved.buttons == 0);
+        pad.buttons = input::kDpadRight;
+        pad.left_x = 0;
+        pad.left_y = 32767;
+        pad.right_x = 1234;
+        moved = input::ApplyControllerOptions(pad, {false, false, false, true});
+        assert(moved.left_x == 32767 && moved.left_y == 0 && moved.right_x == 1234);
+        pad.buttons = input::kDpadRight;
+        pad.left_x = -32767;
+        pad.left_y = -32767;
+        moved = input::ApplyControllerOptions(pad, {false, false, false, true});
+        assert(moved.left_x == -32767 && moved.left_y == -32767 && moved.buttons == 0);
+        // Off: the D-pad stays a D-pad.
+        assert(input::ApplyControllerOptions(pad, {}).buttons == input::kDpadRight);
+    }
 
     // Automatic mode: the device screen picks the stream, capped at 1080p.
     PlaybackPreferences automatic_mode;

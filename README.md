@@ -20,7 +20,7 @@
 
 ## Download
 
-Get **[LunaONE V1.1](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
+Get **[LunaONE V1.1](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, iPhone and iPad, and KNULLI handhelds. The release page explains how to install each version.
 
 ## New in V1.1: a virtual gamepad made to measure
 
@@ -36,6 +36,15 @@ The virtual gamepad now adapts to the way you play, on iPhone, iPad and Android,
 - **Smaller on tablets.** On iPad and Android tablets, the controls now stay thumb-sized instead of covering the screen. **Settings › Controller** sets the size of the gamepad and can restore the original layout.
 - **Windows, Linux and FreeBSD touch screens.** On a touch-screen PC, tablet or laptop, the same virtual gamepad appears over the game, with the same editor. A finger elsewhere on the picture acts as the mouse.
 - **More room on Android.** The phone's own buttons (Back, Home, recent apps) and the status bar now stay hidden in the library too. Swipe from the edge of the screen to bring them back for a moment.
+
+## New: Anbernic handhelds with KNULLI
+
+LunaONE now runs on Anbernic handhelds with [KNULLI](https://knulli.org), first of all the RG35XX Plus. It opens from the **Ports** menu, with its picture and description, and shows the Google TV library in full screen. Everything is driven by the built-in controls:
+- sign in with the QR code, scanned with a phone;
+- play in 720p at 30 frames a second, the lightest stream for the handheld to decode;
+- leave a game with **MENU**, or **SELECT + START** held for a second.
+
+The handheld has no sticks, so **Settings › Controller › D-pad as left stick** lets the D-pad move the game's left stick. See [docs/KNULLI.md](docs/KNULLI.md) for installing and troubleshooting.
 
 ## The virtual gamepad (since V1.0)
 
@@ -128,6 +137,7 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 | FreeBSD 14.4+ and 15 (amd64 and ARM64) | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2, virtual gamepad on touch screens |
 | iPhone and iPad (iOS / iPadOS 17+) | Core Graphics (shared library screen), UIKit | VideoToolbox | Audio Queue | GameController, virtual gamepad |
 | Android 8+ and Google TV | Android views | MediaCodec | AAudio | Android gamepads, virtual gamepad on touch screens |
+| KNULLI handhelds (Anbernic H700, ARM64; experimental) | SDL2, drawn in software | FFmpeg (software) | SDL2 | Built-in controls, D-pad as left stick |
 | Apple Watch (watchOS 10+) | SwiftUI | Mirrored from the iPhone | — | A, B, Digital Crown |
 
 macOS is the reference client. The other platforms share the same engine and are in active testing. On Apple Watch, the game runs on the paired iPhone and its picture is mirrored on the wrist ([how it works](docs/IPADOS.md#apple-watch-mirror)).
@@ -194,6 +204,7 @@ flowchart LR
 | `app/apple`, `app/ipados` | macOS and iPhone/iPad apps |
 | `app/windows`, `app/linux` | Windows app, and the GTK app for Linux and FreeBSD |
 | `app/android` | Android and Google TV app |
+| `app/knulli` | SDL2 app for KNULLI handhelds, its launcher and its Ports entry |
 | `app/cli` | Command-line client |
 | `third_party` | libpeer, Mbed TLS, libSRTP, Opus, Jansson, QR Code generator |
 | `tests` | Unit and integration tests (CTest) |

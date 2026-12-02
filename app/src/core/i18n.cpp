@@ -168,6 +168,7 @@ const Translation kTranslations[] = {
     {"D’origine", {"Default", "Standard", "Predeterminada", "Predefinita", "Padrão", "Стандартная", "默认", "Domyślny", "Standaard", "Standard"}},
     {"Réinitialiser", {"Reset", "Zurücksetzen", "Restablecer", "Ripristina", "Redefinir", "Сбросить", "重置", "Resetuj", "Herstellen", "Återställ"}},
     {"Terminé", {"Done", "Fertig", "Listo", "Fine", "Concluído", "Готово", "完成", "Gotowe", "Klaar", "Klar"}},
+    {"Croix directionnelle comme joystick gauche", {"D-pad as left stick", "Steuerkreuz als linker Stick", "Cruceta como joystick izquierdo", "Croce direzionale come levetta sinistra", "Direcional como analógico esquerdo", "Крестовина как левый стик", "十字键作为左摇杆", "Krzyżak jako lewa gałka", "D-pad als linker joystick", "Styrkors som vänster spak"}},
     {"Masquer", {"Hide", "Ausblenden", "Ocultar", "Nascondi", "Ocultar", "Скрыть", "隐藏", "Ukryj", "Verbergen", "Dölj"}},
     {"Afficher", {"Show", "Einblenden", "Mostrar", "Mostra", "Mostrar", "Показать", "显示", "Pokaż", "Tonen", "Visa"}},
     {"Taille", {"Size", "Größe", "Tamaño", "Dimensione", "Tamanho", "Размер", "大小", "Rozmiar", "Grootte", "Storlek"}},

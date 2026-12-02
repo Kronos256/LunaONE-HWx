@@ -386,7 +386,7 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 {
     std::lock_guard lock(mutex_);
     gamepad_ = input::ApplyControllerOptions(
-        state, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y});
+        state, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
     // The first face-button presses, pressed and sent, show in the journal
     // that the A/B and X/Y options reach the game.
     constexpr auto face = input::kA | input::kB | input::kX | input::kY;
@@ -508,7 +508,8 @@ void LunaStreamSession::Run()
         LogRuntimeEvent("luna", "controller_options",
                         std::string("swap_ab=") + (preferences_.swap_ab ? "1" : "0") +
                             " swap_xy=" + (preferences_.swap_xy ? "1" : "0") +
-                            " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0"));
+                            " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0") +
+                            " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0"));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())
             throw std::runtime_error("Luna requires a parental PIN for this game.");

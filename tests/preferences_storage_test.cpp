@@ -61,6 +61,11 @@ int main()
     assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().touch_layout.empty() &&
            LoadPlaybackPreferences().touch_size == 70);
     loaded.touch_size = 100;
+    // The D-pad as the left stick.
+    loaded.dpad_as_stick = true;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().dpad_as_stick);
+    loaded.dpad_as_stick = false;
+    assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().dpad_as_stick);
     loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.

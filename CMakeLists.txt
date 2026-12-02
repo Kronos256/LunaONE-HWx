@@ -69,6 +69,9 @@ option(LUNACORE_BUILD_WINDOWS_APP "Build the native Windows application" ${WIN32
 option(LUNACORE_BUILD_ANDROID_APP "Build the native Android application library" ${ANDROID})
 option(LUNACORE_BUILD_LINUX_APP "Build the native Linux GTK application" OFF)
 option(LUNACORE_BUILD_FREEBSD_APP "Build the native FreeBSD GTK application" OFF)
+# KNULLI handhelds (Anbernic RG35XX Plus and the other H700 models): SDL2 and
+# libcurl from the handheld, a static FFmpeg from LUNAONE_FFMPEG_PREFIX.
+option(LUNACORE_BUILD_KNULLI_APP "Build the SDL2 application for KNULLI handhelds" OFF)
 option(LUNACORE_BUILD_STREAM "Build the shared native WebRTC streaming library" OFF)
 if(LUNACORE_BUILD_LINUX_APP)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
@@ -82,8 +85,14 @@ if(LUNACORE_BUILD_FREEBSD_APP)
     endif()
     set(lunaone_gtk_target lunaone_freebsd)
 endif()
-if(lunaone_gtk_target)
+if(lunaone_gtk_target OR LUNACORE_BUILD_KNULLI_APP)
     set(LUNACORE_BUILD_STREAM ON)
+endif()
+if(LUNACORE_BUILD_KNULLI_APP AND (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID))
+    message(FATAL_ERROR "Select a Linux toolchain to build the KNULLI application.")
+endif()
+if(LUNACORE_BUILD_KNULLI_APP)
+    add_compile_definitions(LUNAONE_KNULLI)
 endif()
 if(LUNACORE_BUILD_MACOS_PLAYER AND (NOT lunaone_is_macos OR NOT LUNACORE_BUILD_CLI))
     message(FATAL_ERROR "The streaming player requires the macOS CLI.")
@@ -254,6 +263,20 @@ if(lunaone_gtk_target)
     target_link_libraries(${lunaone_gtk_target} PRIVATE LunaONE::Stream opus CURL::libcurl PkgConfig::LUNAONE_GTK)
     add_custom_command(TARGET ${lunaone_gtk_target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/app/resources/LunaONE.png" "$<TARGET_FILE_DIR:${lunaone_gtk_target}>/LunaONE.png")
+endif()
+
+if(LUNACORE_BUILD_KNULLI_APP)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LUNAONE_KNULLI REQUIRED IMPORTED_TARGET sdl2)
+    set(LUNAONE_FFMPEG_PREFIX "" CACHE PATH "Prefix of a static FFmpeg with libavcodec, libswscale and libavutil")
+    add_executable(lunaone_knulli app/knulli/main.cpp app/knulli/player.cpp app/knulli/canvas.cpp)
+    set_target_properties(lunaone_knulli PROPERTIES OUTPUT_NAME LunaONE)
+    target_include_directories(lunaone_knulli PRIVATE third_party/stb "${LUNAONE_FFMPEG_PREFIX}/include")
+    # The handheld's libstdc++ may be older than the compiler's: linked in.
+    target_link_options(lunaone_knulli PRIVATE -static-libstdc++ -static-libgcc)
+    target_link_libraries(lunaone_knulli PRIVATE LunaONE::Stream opus CURL::libcurl PkgConfig::LUNAONE_KNULLI
+        "${LUNAONE_FFMPEG_PREFIX}/lib/libavcodec.a" "${LUNAONE_FFMPEG_PREFIX}/lib/libswscale.a"
+        "${LUNAONE_FFMPEG_PREFIX}/lib/libavutil.a" m dl Threads::Threads)
 endif()
 
 if(LUNACORE_BUILD_FREEBSD_APP)

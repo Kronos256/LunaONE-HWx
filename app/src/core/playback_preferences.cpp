@@ -236,6 +236,9 @@ PlaybackPreferences LoadPlaybackPreferences()
                         std::string layout;
                         if (file >> size && Contains(TouchSizes, size)) extended.touch_size = size;
                         if (file >> layout && layout != "-" && ValidTouchLayout(layout)) extended.touch_layout = layout;
+                        // Then the D-pad as the left stick.
+                        bool dpad = false;
+                        if (file >> dpad) extended.dpad_as_stick = dpad;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -262,7 +265,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.automatic << ' ' << settings.fullscreen << ' ' << settings.virtual_keyboard << ' '
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
              << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << ' '
-             << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << '\n';
+             << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << ' '
+             << settings.dpad_as_stick << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -389,6 +393,7 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Intervertir A/B", &PlaybackPreferences::swap_ab, "Non", "Oui");
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
+    toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
     toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
     if (touch_choice)
     {

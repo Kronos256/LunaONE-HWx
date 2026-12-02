@@ -106,6 +106,9 @@ class SceneHost
     // The players show the on-screen controller: on a touch screen, also
     // beside a keyboard and a mouse (a Windows or Linux tablet or laptop).
     virtual bool TouchControls() { return TouchScreen(); }
+    // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
+    // device has its own (a handheld without sticks).
+    virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;

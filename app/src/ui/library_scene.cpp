@@ -642,7 +642,7 @@ std::string LibraryScene::Hints() const
                Name(preferences.swap_ab ? PadButton::A : PadButton::B) + "  " + Tr("Retour") + "    " +
                Name(PadButton::Menu) + "  " + Tr("Menu") +
                (preferences.virtual_keyboard && client_ ? "    " + input::KeyboardChordName(family_) + "  " + Tr("Clavier") : "") +
-               "    " + TrFormat("Quitter une partie : {}", {input::ExitChordName(family_)});
+               "    " + TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)});
     case InputDevice::Keyboard:
         return "← → ↑ ↓ " + Tr("Naviguer") + "    ↵ " + Tr("Valider") + "    ⌫ " + Tr("Retour") + "    " + fullscreen;
     case InputDevice::Mouse:
@@ -1378,7 +1378,7 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
     categories.push_back(section(PlaybackSection::General, "settings"));
     auto controller = section(PlaybackSection::Controller, "gamepad");
     // The shortcuts, named for the controller in hand.
-    for (auto note : {TrFormat("Quitter une partie : {}", {input::ExitChordName(family_)}),
+    for (auto note : {TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)}),
                       TrFormat("Clavier virtuel : {}", {input::KeyboardChordName(family_)}),
                       TrFormat("Infos techniques en jeu : {}", {input::OverlayChordName(family_)}),
                       TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",

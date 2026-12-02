@@ -78,8 +78,15 @@ void PrepareAppStorage()
     if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
         throw std::runtime_error("Cannot create the LunaONE data directory.");
     struct stat info {};
-    if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
-        info.st_uid != geteuid() || (info.st_mode & 0077) != 0)
+    if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode))
+        throw std::runtime_error("The LunaONE data directory must be private and owned by the current user.");
+#if defined(LUNAONE_KNULLI)
+    // KNULLI runs everything as root from an SD card, often exFAT, which keeps
+    // no owner or permissions: the folder is as private as the handheld.
+    if (geteuid() != 0 && (info.st_uid != geteuid() || (info.st_mode & 0077) != 0))
+#else
+    if (info.st_uid != geteuid() || (info.st_mode & 0077) != 0)
+#endif
         throw std::runtime_error("The LunaONE data directory must be private and owned by the current user.");
 #endif
 }
