@@ -549,12 +549,14 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity
     return RunArray(env, [&] {
         const auto family = lunanx::input::ControllerFamilyFromVendor(static_cast<unsigned>(vendor));
         const bool touch = TouchScreen();
-        auto result = Strings(env, touch ? 4 : 3);
+        auto result = Strings(env, touch ? 6 : 5);
         Set(env, result, 0, lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)}));
         Set(env, result, 1, lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}));
         Set(env, result, 2, lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}));
+        Set(env, result, 3, lunanx::Tr("Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue"));
+        Set(env, result, 4, lunanx::Tr("A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT"));
         if (touch)
-            Set(env, result, 3, lunanx::Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran "
+            Set(env, result, 5, lunanx::Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran "
                                            "pour déplacer et redimensionner les touches"));
         return result;
     });
@@ -635,6 +637,12 @@ extern "C" JNIEXPORT jstring JNICALL Java_app_lunacore_android_MainActivity_nati
         return Text(env, std::string());
     }
     catch (const std::exception& error) { return Text(env, error.what()); }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeKey(JNIEnv* env, jclass, jstring key,
+                                                                                 jboolean down)
+{
+    lunaone::android::QueueKey(Utf8(env, key), down);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeInput(

@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
     private static native void nativeSignOut();
     private static native void nativePlay(int index, Surface surface, Job job, boolean canChooseDecoder);
     private static native void nativeInput(int buttons, int left, int right, int lx, int ly, int rx, int ry);
+    private static native void nativeKey(String key, boolean down);
 
     private static native String nativeText(String key);
     private static native byte[] nativeQr(String url);
@@ -1382,15 +1383,21 @@ public final class MainActivity extends Activity {
             }
             if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN ||
                 key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                if (!down) return true;
-                if (focused == null) {
-                    if (launchCancel != null && launchConfirm == null) launchCancel.requestFocus();
-                } else if (launchConfirm != null && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                    View next = focused.focusSearch(key == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
-                    if (next instanceof Button) next.requestFocus();
-                }
+                if (down) launchArrow(key);
                 return true;
             }
+        }
+        // A keyboard during a game: its keys go to the session, which makes
+        // it a controller (arrows, ZQSD, Space…) or sends them as keys.
+        if (screen == Screen.PLAYER && isAlphabeticKeyboard(event) &&
+            (loadingScreen == null || loadingScreen.getVisibility() != View.VISIBLE)) {
+            String name = keyName(event);
+            if (name != null && event.getRepeatCount() == 0 &&
+                (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP)) {
+                try { nativeKey(name, event.getAction() == KeyEvent.ACTION_DOWN); }
+                catch (RuntimeException unavailable) { }
+            }
+            if (name != null) return true;
         }
         if (screen != Screen.PLAYER) event = swapFaceButtons(event);
         if (settingsScreen != null) {
@@ -1438,6 +1445,62 @@ public final class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    // On the launch screen, an arrow selects « Annuler le lancement du jeu »,
+    // then moves between Non and Oui: from a remote, a keyboard, or a
+    // controller's D-pad and left stick (dispatchGenericMotionEvent).
+    private void launchArrow(int key) {
+        View focused = getCurrentFocus() instanceof Button button && button.isFocusable() ? button : null;
+        if (focused == null) {
+            if (launchCancel != null && launchConfirm == null) launchCancel.requestFocus();
+            else if (launchConfirm != null) launchConfirm.requestFocus();
+        } else if (launchConfirm != null && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            View next = focused.focusSearch(key == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
+            if (next instanceof Button) next.requestFocus();
+        }
+    }
+
+    private int launchDirection;
+
+    private static boolean isAlphabeticKeyboard(KeyEvent event) {
+        InputDevice device = event.getDevice();
+        return device != null && !device.isVirtual() && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
+               !isGamepad(event);
+    }
+
+    // The key as a browser's KeyboardEvent.key. The letters of the W A S D, Q
+    // and E places and the number row go by place, as on a US keyboard, as
+    // games expect; X and Y by their label.
+    private static String keyName(KeyEvent event) {
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP: return "ArrowUp";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "ArrowDown";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "ArrowLeft";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "ArrowRight";
+            case KeyEvent.KEYCODE_SPACE: return " ";
+            case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: return "Enter";
+            case KeyEvent.KEYCODE_ESCAPE: return "Escape";
+            case KeyEvent.KEYCODE_DEL: return "Backspace";
+            case KeyEvent.KEYCODE_TAB: return "Tab";
+            default: break;
+        }
+        switch (event.getScanCode()) {
+            case 2: return "1";
+            case 3: return "2";
+            case 4: return "3";
+            case 16: return "q";
+            case 17: return "w";
+            case 18: return "e";
+            case 30: return "a";
+            case 31: return "s";
+            case 32: return "d";
+            default: break;
+        }
+        int character = event.getUnicodeChar(0);
+        if (character >= 0x20 && character != 0x7f && Character.isBmpCodePoint(character))
+            return String.valueOf((char) Character.toLowerCase(character));
+        return null;
+    }
+
     private static boolean isGamepad(KeyEvent event) {
         InputDevice device = event.getDevice();
         int sources = device == null ? event.getSource() : device.getSources();
@@ -1446,6 +1509,23 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (screen == Screen.PLAYER && loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE &&
+            event.getActionMasked() == MotionEvent.ACTION_MOVE &&
+            (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            float x = event.getAxisValue(MotionEvent.AXIS_HAT_X), y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            if (x == 0 && y == 0) {
+                x = event.getAxisValue(MotionEvent.AXIS_X);
+                y = event.getAxisValue(MotionEvent.AXIS_Y);
+            }
+            int direction = x < -0.5f ? KeyEvent.KEYCODE_DPAD_LEFT : x > 0.5f ? KeyEvent.KEYCODE_DPAD_RIGHT :
+                            y < -0.5f ? KeyEvent.KEYCODE_DPAD_UP : y > 0.5f ? KeyEvent.KEYCODE_DPAD_DOWN : 0;
+            // Once per push: the stick must come back before the next move.
+            if (direction != launchDirection) {
+                launchDirection = direction;
+                if (direction != 0) launchArrow(direction);
+            }
+            return true;
+        }
         if (screen == Screen.CATALOG && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
             if (event.getDevice() != null) controllerVendor = event.getDevice().getVendorId();

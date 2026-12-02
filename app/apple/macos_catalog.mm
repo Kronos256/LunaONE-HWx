@@ -1990,7 +1990,9 @@ struct SettingsCategory
                              lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}),
                              lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}),
                              lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
-                                              {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"})})
+                                              {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"}),
+                             lunanx::Tr("Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue"),
+                             lunanx::Tr("A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT")})
     {
         SettingsEntry entry;
         entry.kind = 3;

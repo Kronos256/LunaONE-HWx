@@ -27,6 +27,8 @@ Set `LUNACORE_ANDROID_NATIVE_DIR` to a local CMake build directory if the worksp
 1. Install the same APK and open **LunaONE** from the TV launcher.
 2. Use the remote's directional pad to select **Créer un code**. Scan the QR code displayed on the TV with a phone, then enter the Amazon code.
 3. Navigate the cover carousel with the directional pad. Press OK on a title or move right to **Jouer**. The **Rechercher** field uses the TV keyboard.
+
+Since V1.2, a USB or Bluetooth keyboard also plays in game, as a controller: arrows or Z Q S D (W A S D) move the left stick, Space is A, Esc B, X and Y their buttons, Enter Menu and Tab View (full table in [DESKTOP.md](DESKTOP.md#keyboard-and-mouse-in-game)). Space + Esc leaves the game. A controller in hand keeps priority.
 4. Check that Sonic plays with video and audio and responds to the controller. Press Back or select **Quitter**. The previous catalog selection should regain focus.
 
 The TV layout can also be opened on a connected Android test instance through its launcher alias.

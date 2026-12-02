@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace lunaone::android
 {
@@ -39,6 +40,8 @@ using namespace std::chrono_literals;
 std::mutex input_mutex;
 std::condition_variable input_changed;
 lunanx::input::GamepadState gamepad;
+// Keyboard keys waiting for the game, under input_mutex.
+std::vector<std::pair<std::string, bool>> pending_keys;
 
 class Video
 {
@@ -408,6 +411,16 @@ class Audio
 };
 }
 
+void QueueKey(std::string key, bool down)
+{
+    {
+        std::lock_guard lock(input_mutex);
+        if (pending_keys.size() < 256)
+            pending_keys.emplace_back(std::move(key), down);
+    }
+    input_changed.notify_one();
+}
+
 void UpdateGamepad(lunanx::input::GamepadState state)
 {
     {
@@ -472,12 +485,19 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                     throw std::runtime_error("Le flux vidéo est reçu, mais MediaCodec n’a affiché aucune image.");
             }
             lunanx::input::GamepadState sent_input;
+            std::vector<std::pair<std::string, bool>> keys;
             {
                 std::lock_guard lock(input_mutex);
                 sent_input = gamepad;
+                keys.swap(pending_keys);
             }
             if (lunanx::input::ExitStreamChord(sent_input)) break;
             session.SetGamepad(overlay.Update(sent_input));
+            // The keyboard: a controller of its own, or keys; Space + Escape leaves.
+            bool leave = false;
+            for (const auto& [key, down] : keys)
+                leave = session.SendKey(key, lunanx::input::KeyLocation::Standard, down) || leave;
+            if (leave) break;
             const auto now = Clock::now();
             if (overlay_shown != overlay.Visible() || now >= next_metrics)
             {
@@ -490,7 +510,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                 next_metrics = now + 1s;
             }
             std::unique_lock lock(input_mutex);
-            input_changed.wait_for(lock, 6ms, [&] { return gamepad != sent_input; });
+            input_changed.wait_for(lock, 6ms, [&] { return gamepad != sent_input || !pending_keys.empty(); });
         }
         failure = session.Error();
     }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 1.1 LANGUAGES C CXX)
+project(LunaONE VERSION 1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -144,6 +144,7 @@ add_library(lunaone_core STATIC
     app/src/input/luna_input_encoder.cpp
     app/src/input/touch_gamepad.cpp
     app/src/input/keyboard_relay.cpp
+    app/src/input/keyboard_gamepad.cpp
     app/src/input/controller_labels.cpp
     app/src/luna/amazon_auth.cpp
     app/src/luna/cookie_jar.cpp
@@ -372,7 +373,7 @@ if(LUNACORE_BUILD_IPADOS_APP)
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "15"
+        MACOSX_BUNDLE_BUNDLE_VERSION "16"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

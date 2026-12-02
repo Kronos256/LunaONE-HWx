@@ -10,12 +10,14 @@
 #include "stream/launch_status.hpp"
 #include "core/playback_preferences.hpp"
 #include "input/touch_gamepad.hpp"
+#include "input/keyboard_gamepad.hpp"
 #include "core/i18n.hpp"
 #include "webrtc/luna_stream_session.hpp"
 #import "watch_mirror.hpp"
 #import "touch_gamepad_view.hpp"
 
 #import <AVFAudio/AVFAudio.h>
+#import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <algorithm>
@@ -446,6 +448,11 @@ struct Playback
             if (const auto playback = weakPlayback.lock())
                 playback->stream.SetGamepad(overlay->Update(mix->Merged()));
         }];
+        // A keyboard plays too, as a controller (arrows, ZQSD, Space…), now
+        // and when one connects later.
+        [self followKeyboard];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followKeyboard)
+                                                   name:GCKeyboardDidConnectNotification object:nil];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(updatePlayback)];
         _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -455,6 +462,25 @@ struct Playback
     {
         [self stopPlaybackWithMessage:[NSString stringWithUTF8String:ex.what()] dismiss:NO];
     }
+}
+
+// Each key, named by its place as on a US keyboard, goes to the session;
+// Space + Escape leaves the game.
+- (void)followKeyboard
+{
+    GCKeyboard* keyboard = GCKeyboard.coalescedKeyboard;
+    if (!keyboard || !_playback)
+        return;
+    const std::weak_ptr<Playback> weakPlayback = _playback;
+    const auto exitRequested = _exitRequested;
+    keyboard.keyboardInput.keyChangedHandler = ^(GCKeyboardInput*, GCControllerButtonInput*, GCKeyCode code, BOOL pressed) {
+        const auto key = lunanx::input::UsKeyName(static_cast<int>(code));
+        if (key.empty())
+            return;
+        if (const auto playback = weakPlayback.lock())
+            if (playback->stream.SendKey(key, lunanx::input::KeyLocation::Standard, pressed))
+                exitRequested->store(true);
+    };
 }
 
 - (void)showSessionStatus:(NSString*)message stage:(int)stage
@@ -583,6 +609,7 @@ struct Playback
     // Stops controller delivery and waits for a handler in progress, so the
     // controller queue never ends up owning the playback.
     _gamepads.reset();
+    GCKeyboard.coalescedKeyboard.keyboardInput.keyChangedHandler = nil;
     [_touchPad setStateHandler:nullptr];
     _touchPad.hidden = YES;
     [LunaWatchMirror.shared endGame];

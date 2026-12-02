@@ -64,6 +64,10 @@ struct PlaybackPreferences
     bool invert_left_y = false;
     // The D-pad moves the left stick: for handhelds without sticks.
     bool dpad_as_stick = false;
+    // In a game, the keyboard acts as a controller (arrows and ZQSD move,
+    // Space is A…), beside a connected controller, which keeps priority.
+    // Off: every key goes to the game as a key, for keyboard-and-mouse games.
+    bool keyboard_as_controller = true;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
@@ -134,6 +138,6 @@ input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
 // listed only by the players that honour them.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
                                             bool filter_choice = false, bool fullscreen_choice = false,
-                                            bool touch_choice = false);
+                                            bool touch_choice = false, bool keyboard_choice = true);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

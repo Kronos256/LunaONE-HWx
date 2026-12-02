@@ -20,6 +20,7 @@
 #include <opus.h>
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <chrono>
 #include <cstdio>
@@ -385,8 +386,8 @@ void LunaStreamSession::Stop(bool end_remote_session)
 void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 {
     std::lock_guard lock(mutex_);
-    gamepad_ = input::ApplyControllerOptions(
-        state, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
+    controller_pad_ = state;
+    UpdateGamepad();
     // The first face-button presses, pressed and sent, show in the journal
     // that the A/B and X/Y options reach the game.
     constexpr auto face = input::kA | input::kB | input::kX | input::kY;
@@ -399,18 +400,65 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     }
 }
 
+// The controller's options apply to its own reports; the keyboard is read as
+// it is labelled.
+void LunaStreamSession::UpdateGamepad()
+{
+    const auto controller = input::ApplyControllerOptions(
+        controller_pad_, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
+    // The keyboard and the mouse together make one more controller.
+    auto keyboard = keyboard_pad_.State();
+    keyboard.right_x = mouse_pad_.right_x;
+    keyboard.right_y = mouse_pad_.right_y;
+    keyboard.left_trigger = std::max(keyboard.left_trigger, mouse_pad_.left_trigger);
+    keyboard.right_trigger = std::max(keyboard.right_trigger, mouse_pad_.right_trigger);
+    gamepad_ = input::PreferController(controller, keyboard);
+}
+
+// Called by the network thread before each report. About 1200 pixels a second
+// tilt the stick fully; it eases back to the centre once the mouse stops.
+void LunaStreamSession::SampleMouseStick(std::chrono::steady_clock::time_point now)
+{
+    using namespace std::chrono_literals;
+    if (!preferences_.keyboard_as_controller)
+        return;
+    std::lock_guard lock(mutex_);
+    if (now - mouse_sampled_ < 12ms)
+        return;
+    const float seconds = mouse_sampled_ == std::chrono::steady_clock::time_point {}
+                              ? .012f
+                              : std::min(.1f, std::chrono::duration<float>(now - mouse_sampled_).count());
+    mouse_sampled_ = now;
+    const auto ease = [seconds](int moved, float& tilt) {
+        const float target = std::clamp(moved / seconds * (32767.f / 1200.f), -32767.f, 32767.f);
+        tilt = tilt * .35f + target * .65f;
+        if (std::abs(tilt) < 600)
+            tilt = 0;
+    };
+    ease(mouse_dx_, mouse_tilt_x_);
+    ease(mouse_dy_, mouse_tilt_y_);
+    mouse_dx_ = mouse_dy_ = 0;
+    const auto x = static_cast<std::int16_t>(std::lround(mouse_tilt_x_));
+    // Down on the screen is down on the stick, which counts up as positive.
+    const auto y = static_cast<std::int16_t>(std::lround(-mouse_tilt_y_));
+    if (x == mouse_pad_.right_x && y == mouse_pad_.right_y)
+        return;
+    mouse_pad_.right_x = x;
+    mouse_pad_.right_y = y;
+    UpdateGamepad();
+}
+
 void LunaStreamSession::SetControllerConnected(bool connected)
 {
-    if (controller_connected_.exchange(connected) == connected)
-        return;
-    LogRuntimeEvent("luna", "controller_priority", connected ? "controller" : "keyboard_mouse");
-    if (connected)
-        ReleaseKeyboardMouse();
+    // The keyboard and the mouse stay beside a controller, which keeps priority.
+    if (controller_connected_.exchange(connected) != connected)
+        LogRuntimeEvent("luna", "controller_priority", connected ? "controller" : "keyboard_mouse");
 }
 
 void LunaStreamSession::SetArrowMovementKeys(std::array<std::string, 4> keys)
 {
     std::lock_guard lock(mutex_);
+    keyboard_pad_.SetMovementKeys(keys);
     keyboard_.SetArrowKeys(std::move(keys));
 }
 
@@ -422,8 +470,14 @@ bool LunaStreamSession::SendKey(const std::string& key, input::KeyLocation locat
     // Space + Escape leaves the game, a controller connected or not.
     if (keyboard_.Chord(key, down))
         return true;
-    // Releases still go out, so that a key held when the controller came stays up.
-    if (!input_open_.load() || (down && controller_connected_.load()))
+    // As a controller: arrows, ZQSD, Space… move the controller, beside the
+    // one in hand, which keeps priority.
+    if (preferences_.keyboard_as_controller && keyboard_pad_.Key(key, down))
+    {
+        UpdateGamepad();
+        return false;
+    }
+    if (!input_open_.load())
         return false;
     for (const auto& event : keyboard_.Key(key, location, down))
         keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(event.key, event.location, event.down), !event.down});
@@ -432,7 +486,22 @@ bool LunaStreamSession::SendKey(const std::string& key, input::KeyLocation locat
 
 void LunaStreamSession::SendMouseButton(int button, bool down)
 {
-    if (button < 1 || button > 31 || !input_open_.load() || (down && controller_connected_.load()))
+    if (button < 1 || button > 31)
+        return;
+    if (preferences_.keyboard_as_controller)
+    {
+        // A click makes the mouse the right stick; left click RT, right click LT.
+        std::lock_guard lock(mutex_);
+        if (down)
+            mouse_engaged_ = true;
+        if (button == input::kMouseLeft)
+            mouse_pad_.right_trigger = down ? 255 : 0;
+        else if (button == input::kMouseRight)
+            mouse_pad_.left_trigger = down ? 255 : 0;
+        UpdateGamepad();
+        return;
+    }
+    if (!input_open_.load())
         return;
     std::lock_guard lock(mutex_);
     const std::uint32_t bit = 1u << button;
@@ -443,7 +512,16 @@ void LunaStreamSession::SendMouseButton(int button, bool down)
 
 void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double y_percent)
 {
-    if (!input_open_.load() || controller_connected_.load())
+    if (preferences_.keyboard_as_controller)
+    {
+        if (!mouse_engaged_.load())
+            return;
+        std::lock_guard lock(mutex_);
+        mouse_dx_ += dx;
+        mouse_dy_ += dy;
+        return;
+    }
+    if (!input_open_.load())
         return;
     std::lock_guard lock(mutex_);
     motion_dx_ += dx;
@@ -455,7 +533,7 @@ void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double
 
 void LunaStreamSession::SendMouseWheel(int dx, int dy)
 {
-    if ((!dx && !dy) || !input_open_.load() || controller_connected_.load())
+    if ((!dx && !dy) || !input_open_.load() || preferences_.keyboard_as_controller)
         return;
     std::lock_guard lock(mutex_);
     if (dx) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(0, dx), false});
@@ -465,6 +543,13 @@ void LunaStreamSession::SendMouseWheel(int dx, int dy)
 void LunaStreamSession::ReleaseKeyboardMouse()
 {
     std::lock_guard lock(mutex_);
+    keyboard_pad_.Release();
+    // The mouse lets go too, until a click takes it again.
+    mouse_engaged_ = false;
+    mouse_pad_ = {};
+    mouse_dx_ = mouse_dy_ = 0;
+    mouse_tilt_x_ = mouse_tilt_y_ = 0;
+    UpdateGamepad();
     for (const auto& event : keyboard_.ReleaseAll())
         keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeKey(event.key, event.location, false), true});
     for (int button = 1; button < 32; ++button)
@@ -509,7 +594,8 @@ void LunaStreamSession::Run()
                         std::string("swap_ab=") + (preferences_.swap_ab ? "1" : "0") +
                             " swap_xy=" + (preferences_.swap_xy ? "1" : "0") +
                             " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0") +
-                            " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0"));
+                            " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0") +
+                            " keyboard_as_controller=" + (preferences_.keyboard_as_controller ? "1" : "0"));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())
             throw std::runtime_error("Luna requires a parental PIN for this game.");
@@ -688,6 +774,7 @@ void LunaStreamSession::Stream(Connection& connection)
     auto send_input = [&](Clock::time_point now) {
         if (!input_ready) return;
         send_keyboard_mouse(now);
+        SampleMouseStick(now);
         input::GamepadState current;
         {
             std::lock_guard lock(mutex_);

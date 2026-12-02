@@ -100,14 +100,27 @@ Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them 
 
 ### Keyboard and mouse in game
 
-Once the game shows, LunaONE sends the keyboard and the mouse to Luna as Luna's web client does (`proto.dcv.input.ClientMessage` on the `inputChannel`, encoded in `app/src/input/luna_input_encoder.cpp`):
+By default (V1.2), the keyboard and the mouse act as one more controller, because most Luna games take only a controller (`app/src/input/keyboard_gamepad.cpp`):
+
+| Controller | Keyboard and mouse |
+| --- | --- |
+| Left stick | Arrows, and the keys at the W A S D places (Z Q S D on a French keyboard) |
+| Right stick | The mouse, once a click in the picture has captured it |
+| A, B, X, Y | Space, Esc or Backspace, X, Y |
+| Menu, View | Enter, Tab |
+| LB, RB | The Q and E places (A and E in French) |
+| LT, RT | 1 and 3 on the number row, or right click and left click |
+
+Other keys still go to the game as keys. A connected controller keeps priority: its sticks win as soon as they move, and the buttons of both count. The keyboard and the mouse stay active beside it.
+
+With **Settings › Controller › Keyboard in game › Keyboard and mouse**, LunaONE instead sends the keyboard and the mouse to Luna as Luna's web client does (`proto.dcv.input.ClientMessage` on the `inputChannel`, encoded in `app/src/input/luna_input_encoder.cpp`):
 
 - keys by name, as a browser's `KeyboardEvent.key` (`a`, `A`, `Enter`, `ArrowUp`, `Shift`…), with their location (left, right, keypad), including Esc;
 - mouse buttons 1 to 5 (left, middle, right, back, forward), the wheel at 120 per notch, and movements in pixels with the position in percent of the picture, at most every 8 ms.
 
 When the game asks for a captured mouse (Luna's pointer mode, as in first-person games), LunaONE hides the cursor, keeps it in the window and sends only movements: macOS detaches the cursor from the mouse, Windows reads raw input and keeps the cursor inside the window, and the GTK client grabs the pointer and brings it back to the middle of the picture on X11. On Wayland the grab works but the pointer cannot be moved back, so it stops at the screen edges. Ctrl + Alt + Shift + Z (⌃⌥⇧Z on Mac) frees the mouse; a click in the picture captures it again. When the window loses focus, LunaONE releases the captured mouse and every key and button still held.
 
-A connected controller takes priority. While a controller is plugged in, the keyboard and the mouse stop reaching the game, the mouse is not captured, and keys still held are released; they come back as soon as the controller is unplugged. LunaONE's own shortcuts keep working.
+In both modes the keyboard and the mouse keep working while a controller is plugged in. LunaONE's own shortcuts keep working too.
 
 LunaONE keeps a few keys for itself: F11 (and Alt + Enter, ⌃⌘F) for full screen, Ctrl + Alt + Shift + Q (⌃⌥⇧Q) to leave the game, Alt + F4 on Windows, and the ⌘ shortcuts on Mac. The Windows and Command keys stay on the computer: they are the Windows key of Luna's cloud PC. The input channel does not retransmit, so LunaONE sends each key and button release twice.
 

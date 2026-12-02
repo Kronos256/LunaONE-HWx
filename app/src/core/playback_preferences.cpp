@@ -239,6 +239,9 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the D-pad as the left stick.
                         bool dpad = false;
                         if (file >> dpad) extended.dpad_as_stick = dpad;
+                        // Then the keyboard as a controller (on when absent).
+                        bool keyboard = true;
+                        if (file >> keyboard) extended.keyboard_as_controller = keyboard;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -266,7 +269,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
              << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << ' '
              << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << ' '
-             << settings.dpad_as_stick << '\n';
+             << settings.dpad_as_stick << ' ' << settings.keyboard_as_controller << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -306,7 +309,8 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 }
 
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
-                                            bool filter_choice, bool fullscreen_choice, bool touch_choice)
+                                            bool filter_choice, bool fullscreen_choice, bool touch_choice,
+                                            bool keyboard_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -394,6 +398,9 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
     toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
+    if (keyboard_choice)
+        append("Clavier en jeu", &PlaybackPreferences::keyboard_as_controller, std::vector<bool> {true, false},
+               {Tr("Comme une manette"), Tr("Clavier et souris")});
     toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
     if (touch_choice)
     {

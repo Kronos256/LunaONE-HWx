@@ -5,11 +5,13 @@
 #pragma once
 
 #include "input/keyboard_relay.hpp"
+#include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
 
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -66,12 +68,17 @@ class LunaStreamSession
     void SendMouseWheel(int dx, int dy);
     // Lets go of every key and button still held, as when the window loses focus.
     void ReleaseKeyboardMouse();
-    // A connected controller takes priority: the keyboard and the mouse stop
-    // reaching the game, and keys still held are released.
+    // A connected controller takes priority over the mouse, which stops
+    // reaching the game. The keyboard stays: as a controller, the controller
+    // in hand wins (PreferController); as a keyboard, its keys still go.
     void SetControllerConnected(bool connected);
-    // The game wants a captured mouse that only reports movements, and no
-    // controller takes priority over the mouse.
-    bool PointerRelative() const { return pointer_relative_.load() && !controller_connected_.load(); }
+    // The mouse is captured and only reports movements: when the game asks for
+    // it, or, with the keyboard as a controller, once a click makes the mouse
+    // its right stick.
+    bool PointerRelative() const
+    {
+        return preferences_.keyboard_as_controller ? mouse_engaged_.load() : pointer_relative_.load();
+    }
     Counters Stats() const;
     bool Finished() const { return finished_.load(); }
     std::string Error() const;
@@ -109,6 +116,19 @@ class LunaStreamSession
     };
     std::vector<KeyboardMouseMessage> keyboard_mouse_;
     input::KeyboardRelay keyboard_;
+    // The keyboard as a controller, and the controller's own state, merged
+    // into gamepad_ by UpdateGamepad (under mutex_).
+    input::KeyboardGamepad keyboard_pad_;
+    input::GamepadState controller_pad_;
+    // The mouse beside the keyboard: its movements, added up, become the
+    // right stick every few milliseconds; left click RT, right click LT.
+    input::GamepadState mouse_pad_;
+    int mouse_dx_ = 0, mouse_dy_ = 0;
+    float mouse_tilt_x_ = 0, mouse_tilt_y_ = 0;
+    std::chrono::steady_clock::time_point mouse_sampled_ {};
+    std::atomic<bool> mouse_engaged_ {false};
+    void SampleMouseStick(std::chrono::steady_clock::time_point now);
+    void UpdateGamepad();
     std::uint32_t held_buttons_ = 0;
     int motion_dx_ = 0, motion_dy_ = 0;
     double motion_x_ = 0, motion_y_ = 0;
