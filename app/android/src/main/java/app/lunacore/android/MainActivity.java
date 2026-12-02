@@ -277,15 +277,22 @@ public final class MainActivity extends Activity {
     // them back for a moment, over the screen.
     @SuppressWarnings("deprecation")
     private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController bars = getWindow().getInsetsController();
-            if (bars != null) {
-                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                bars.hide(WindowInsets.Type.systemBars());
+        try {
+            // The window's view first: before setContentView, Android 14's
+            // getInsetsController() fails without it (V1.1 closed at launch).
+            View decor = getWindow().getDecorView();
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController bars = getWindow().getInsetsController();
+                if (bars != null) {
+                    bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(WindowInsets.Type.systemBars());
+                }
+            } else {
+                decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
             }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        } catch (RuntimeException unavailable) {
+            // The bars stay: never a reason to close LunaONE.
         }
     }
 
