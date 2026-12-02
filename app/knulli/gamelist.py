@@ -3,28 +3,21 @@
 # Gives LunaONE its picture and description in KNULLI's Ports list: the entry
 # of LunaONE.sh in EmulationStation's gamelist.xml, beside it. Every other
 # entry stays as it is, and a list that cannot be read is left alone.
-# Usage: gamelist.py <ports folder> [language]. Exits 0 when the list changed.
+# Usage: gamelist.py <ports folder>. Exits 0 when the list changed.
 import os
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-DESCRIPTIONS = {
-    "fr": "LunaONE lance vos jeux Amazon Luna sur la console : la bibliothèque de Google TV, "
-          "la connexion par QR code et les parties en streaming. Projet indépendant, non affilié à "
-          "Amazon. Pour sortir : MENU, ou SELECT + START maintenus une seconde.",
-    "en": "LunaONE plays your Amazon Luna games on this handheld: the Google TV library, "
-          "QR code sign-in and streamed games. An independent project, not affiliated with Amazon. "
-          "To leave: MENU, or SELECT + START held for a second.",
-}
-PICTURE = "./lunaone/LunaONE-image.png"
+DESCRIPTION = "Custom Amazon Luna cloud gaming client."
+# The picture beside LunaONE.sh, where EmulationStation also finds it by its name.
+PICTURE = "./images/LunaONE-image.png"
 
 
 def main():
     if len(sys.argv) < 2:
         return 2
     ports = sys.argv[1]
-    language = sys.argv[2] if len(sys.argv) > 2 else ""
     path = os.path.join(ports, "gamelist.xml")
     if os.path.exists(path):
         try:
@@ -63,7 +56,7 @@ def main():
 
     # The name may have been changed on the handheld; the rest is LunaONE's.
     put("name", "LunaONE", False)
-    put("desc", DESCRIPTIONS["fr" if language.lower().startswith("fr") else "en"], True)
+    put("desc", DESCRIPTION, True)
     put("image", PICTURE, True)
     put("thumbnail", PICTURE, True)
     put("developer", "KazaR-RooT", False)

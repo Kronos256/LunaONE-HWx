@@ -6,11 +6,14 @@ This version is experimental. It was built without the handheld and its drawing 
 
 ## Install
 
-1. Extract `LunaONE-V…-KNULLI-aarch64.zip`. It holds `LunaONE.sh` and a `lunaone` folder.
-2. Copy both into the `roms/ports` folder of the SD card, which is `/userdata/roms/ports` on the handheld. Use a card reader, or KNULLI's network share.
+1. Extract `LunaONE-V…-KNULLI-aarch64.zip`. It holds `LunaONE.sh`, a `lunaone` folder and an `images` folder.
+2. Copy all three into the `roms/ports` folder of the SD card, which is `/userdata/roms/ports` on the handheld. Use a card reader, or KNULLI's network share. If `roms/ports/images` already exists, merge the folders.
 3. On the handheld, update the games list. **LunaONE** then appears under **Ports**.
 
-After the first game, LunaONE adds its picture and description to the Ports list: in French when KNULLI is in French, otherwise in English. EmulationStation saves its list when a game ends, so `LunaONE.sh` waits a few seconds after the game, then runs `lunaone/gamelist.py`. That script updates only LunaONE's entry in `gamelist.xml` and leaves an unreadable list alone. Finally `LunaONE.sh` asks KNULLI to reload the list.
+In the Ports list, LunaONE shows its logo (`images/LunaONE-image.png`) and the description *Custom Amazon Luna cloud gaming client.*:
+- Each time it starts, `LunaONE.sh` runs `lunaone/gamelist.py`. The script writes LunaONE's entry in `gamelist.xml` (name, description, picture) and changes no other entry; it leaves an unreadable list alone.
+- EmulationStation keeps its own copy of the list. When it reloads the list after a game, it first saves its own LunaONE entry (the play count changed), without the picture. So a few seconds after the game, `LunaONE.sh` writes the entry, asks KNULLI to reload, writes it again and reloads once more. EmulationStation then reads the entry with its picture and keeps it. The script stops once a reload leaves the entry in place (at most four rounds).
+- `lunaone/gamelist.log` records each step. If the picture still does not show, send that file.
 
 KNULLI from 2024 on is needed: the program asks for glibc 2.36 or later.
 
