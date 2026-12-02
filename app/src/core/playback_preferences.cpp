@@ -37,6 +37,15 @@ bool Contains(const Range& values, const T& value)
 {
     return std::ranges::find(values, value) != std::ranges::end(values);
 }
+
+// The on-screen controller's own layout is one word in the file: letters,
+// digits and = , ; - only.
+bool ValidTouchLayout(const std::string& layout)
+{
+    return layout.size() <= 2048 && std::ranges::all_of(layout, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '=' || c == ',' || c == ';' || c == '-';
+    });
+}
 }
 
 const char* PlaybackPriorityLabel(PlaybackPriority priority)
@@ -77,6 +86,7 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(Buffers, settings.buffer_ms) && Contains(Volumes, settings.volume) &&
            Contains(Regions, settings.region) && Contains(Decoders, settings.decoder) &&
            Contains(Filters, settings.filter) && Contains(TouchOpacities, settings.touch_opacity) &&
+           Contains(TouchSizes, settings.touch_size) && ValidTouchLayout(settings.touch_layout) &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
            (settings.language.empty() || IsSupportedUiLanguage(settings.language)) &&
            (settings.market.empty() || std::ranges::any_of(markets, [&](const auto& market) {
@@ -221,6 +231,11 @@ PlaybackPreferences LoadPlaybackPreferences()
                         int opacity = 0;
                         if (file >> touch) extended.touch_controls = touch;
                         if (file >> opacity && Contains(TouchOpacities, opacity)) extended.touch_opacity = opacity;
+                        // Then its size and its own layout ("-": the usual one).
+                        int size = 0;
+                        std::string layout;
+                        if (file >> size && Contains(TouchSizes, size)) extended.touch_size = size;
+                        if (file >> layout && layout != "-" && ValidTouchLayout(layout)) extended.touch_layout = layout;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -246,7 +261,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << static_cast<int>(settings.filter) << ' ' << settings.swap_xy << ' ' << settings.invert_left_y << ' '
              << settings.automatic << ' ' << settings.fullscreen << ' ' << settings.virtual_keyboard << ' '
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
-             << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << '\n';
+             << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << ' '
+             << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -378,6 +394,13 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     {
         toggle("Manette tactile", &PlaybackPreferences::touch_controls, "Désactivée", "Activée");
         numbers("Opacité de la manette tactile", &PlaybackPreferences::touch_opacity, TouchOpacities, " %");
+        numbers("Taille de la manette tactile", &PlaybackPreferences::touch_size, TouchSizes, " %");
+        // The places and sizes chosen in the game's editor; choosing the
+        // usual layout forgets them.
+        choices.push_back({section, Tr("Disposition de la manette tactile"), {Tr("D’origine"), Tr("Personnalisée")},
+            settings.touch_layout.empty() ? 0u : 1u, [](PlaybackPreferences& value, std::size_t index) {
+                if (index == 0) value.touch_layout.clear();
+            }});
     }
 
     section = PlaybackSection::Advanced;

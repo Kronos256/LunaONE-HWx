@@ -72,4 +72,8 @@ In **Settings › About**, select **Check for updates** or the version line. Whe
 
 ## Updates from the app
 
-Since V1.0, **Settings › About › Install version …** downloads the new APK from the GitHub release, checks its size and SHA-256, and opens Android's installer. GitHub answers a release download with a redirect to its file host (`release-assets.githubusercontent.com`). LunaONE's HTTPS client follows that redirect only for GET requests from github.com to a `*.githubusercontent.com` host on port 443, and drops the request's headers on the way. The 0.4 and 0.5 APKs did not follow it, so they cannot update themselves: install V1.0 by hand once.
+Since V1.0, **Settings › About › Install version …** downloads the new APK from the GitHub release, checks its size and SHA-256, and opens Android's installer. GitHub answers a release download with a redirect to its file host (`release-assets.githubusercontent.com`). LunaONE's HTTPS client follows that redirect only for GET requests from github.com to a `*.githubusercontent.com` host on port 443, and drops the request's headers on the way. The 0.4 and 0.5 APKs did not follow it, so they cannot update themselves: install the current APK by hand once.
+
+### Virtual gamepad and system bars (V1.1)
+
+On a phone or tablet, the virtual gamepad has the editor of the iPhone: hold its show/hide button to move, resize or hide each control and to change the size (20 % to 140 %) and opacity of the whole gamepad. Tablets (smallest width 600 dp or more) keep thumb-sized controls. The status bar and the navigation buttons stay hidden on every screen, not only in game; a swipe from the edge shows them for a moment over the app.

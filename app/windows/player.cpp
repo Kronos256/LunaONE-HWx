@@ -7,6 +7,7 @@
 #include "player.hpp"
 #include "fullscreen.hpp"
 #include "../desktop/sdl_controllers.hpp"
+#include "../desktop/touch_pad.hpp"
 #include "video_decoder.hpp"
 #include "keyboard_mouse.hpp"
 #include "artwork.hpp"
@@ -19,8 +20,11 @@
 #include "stream/audio/AudioLatencyPolicy.hpp"
 #include "stream/audio/OpusRecovery.hpp"
 
+#include <d2d1.h>
+#include <dwrite.h>
 #include <mmsystem.h>
 #include <windowsx.h>
+#include <wrl/client.h>
 #include <opus.h>
 
 #include <algorithm>
@@ -29,7 +33,9 @@
 #include <chrono>
 #include <future>
 #include <limits>
+#include <map>
 #include <objbase.h>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -56,6 +62,112 @@ std::wstring Wide(const std::string& text)
     MultiByteToWideChar(CP_UTF8, 0, text.data(), size, result.data(), chars);
     return result;
 }
+
+using Microsoft::WRL::ComPtr;
+
+D2D1_COLOR_F TouchColor(std::uint32_t argb)
+{
+    return {((argb >> 16) & 255) / 255.f, ((argb >> 8) & 255) / 255.f, (argb & 255) / 255.f, ((argb >> 24) & 255) / 255.f};
+}
+
+// The on-screen controller drawn with Direct2D, its text with DirectWrite.
+class Direct2DCanvas final : public lunaone::desktop::TouchCanvas
+{
+  public:
+    Direct2DCanvas(ID2D1RenderTarget* target, ID2D1Factory* factory, IDWriteFactory* write)
+        : target_(target), factory_(factory), write_(write)
+    {
+        target_->CreateSolidColorBrush(TouchColor(0xffffffff), brush_.GetAddressOf());
+        const D2D1_STROKE_STYLE_PROPERTIES round {D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                  D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_SOLID, 0};
+        factory_->CreateStrokeStyle(round, nullptr, 0, style_.GetAddressOf());
+    }
+
+    bool Ready() const { return brush_ != nullptr; }
+
+    void Circle(float x, float y, float radius, std::uint32_t fill, std::uint32_t stroke, float line) override
+    {
+        const D2D1_ELLIPSE ellipse {{x, y}, radius, radius};
+        if (Use(fill)) target_->FillEllipse(ellipse, brush_.Get());
+        if (line > 0 && Use(stroke)) target_->DrawEllipse(ellipse, brush_.Get(), line, style_.Get());
+    }
+
+    void RoundRect(float left, float top, float width, float height, float radius, std::uint32_t fill,
+                   std::uint32_t stroke, float line) override
+    {
+        const D2D1_ROUNDED_RECT rect {{left, top, left + width, top + height}, radius, radius};
+        if (Use(fill)) target_->FillRoundedRectangle(rect, brush_.Get());
+        if (line > 0 && Use(stroke)) target_->DrawRoundedRectangle(rect, brush_.Get(), line, style_.Get());
+    }
+
+    void Polygon(const std::vector<float>& points, std::uint32_t fill, std::uint32_t stroke, float line) override
+    {
+        if (points.size() < 6) return;
+        ComPtr<ID2D1PathGeometry> geometry;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (FAILED(factory_->CreatePathGeometry(geometry.GetAddressOf())) || FAILED(geometry->Open(sink.GetAddressOf())))
+            return;
+        sink->BeginFigure({points[0], points[1]}, D2D1_FIGURE_BEGIN_FILLED);
+        for (std::size_t i = 2; i + 1 < points.size(); i += 2)
+            sink->AddLine({points[i], points[i + 1]});
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(sink->Close())) return;
+        if (Use(fill)) target_->FillGeometry(geometry.Get(), brush_.Get());
+        if (line > 0 && Use(stroke)) target_->DrawGeometry(geometry.Get(), brush_.Get(), line, style_.Get());
+    }
+
+    void Line(float x1, float y1, float x2, float y2, std::uint32_t color, float line) override
+    {
+        if (Use(color)) target_->DrawLine({x1, y1}, {x2, y2}, brush_.Get(), line, style_.Get());
+    }
+
+    float TextWidth(const std::string& text, float size) override
+    {
+        DWRITE_TEXT_METRICS metrics {};
+        const auto layout = Layout(text, size);
+        return layout && SUCCEEDED(layout->GetMetrics(&metrics)) ? metrics.width : 0;
+    }
+
+    void Text(const std::string& text, float x, float y, float size, std::uint32_t color) override
+    {
+        DWRITE_TEXT_METRICS metrics {};
+        const auto layout = Layout(text, size);
+        if (!layout || FAILED(layout->GetMetrics(&metrics)) || !Use(color)) return;
+        target_->DrawTextLayout({x - metrics.width / 2 - metrics.left, y - metrics.height / 2 - metrics.top},
+                                layout.Get(), brush_.Get());
+    }
+
+  private:
+    bool Use(std::uint32_t color)
+    {
+        if ((color >> 24) == 0 || !brush_) return false;
+        brush_->SetColor(TouchColor(color));
+        return true;
+    }
+
+    ComPtr<IDWriteTextLayout> Layout(const std::string& text, float size)
+    {
+        auto& format = formats_[static_cast<int>(std::lround(size * 4))];
+        if (!format && FAILED(write_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
+                                                       DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"",
+                                                       format.GetAddressOf())))
+            return {};
+        const auto wide = Wide(text);
+        ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(write_->CreateTextLayout(wide.c_str(), static_cast<UINT32>(wide.size()), format.Get(), 100000.f,
+                                            100000.f, layout.GetAddressOf())))
+            return {};
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        return layout;
+    }
+
+    ID2D1RenderTarget* target_;
+    ID2D1Factory* factory_;
+    IDWriteFactory* write_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1StrokeStyle> style_;
+    std::map<int, ComPtr<IDWriteTextFormat>> formats_;
+};
 
 std::string Connection()
 {
@@ -266,6 +378,7 @@ class Player
     {
         Capture(false);
         StopInput();
+        ReleaseBackBuffer();
         if (cleanup_.joinable())
             cleanup_.join();
         else if (started_)
@@ -279,6 +392,10 @@ class Player
 
     void Run()
     {
+        // The on-screen controller, on a touch screen, unless the settings turned it off.
+        if (const auto preferences = lunanx::LoadPlaybackPreferences();
+            preferences.touch_controls && GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0)
+            touch_ = std::make_unique<lunaone::desktop::TouchPad>(preferences);
         const auto instance = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
         wc.lpfnWndProc = Procedure;
@@ -372,6 +489,14 @@ class Player
                     return TRUE;
                 break;
             case WM_MOUSEMOVE: self->MouseMove(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)); break;
+            // Fingers on the on-screen controller play; the others become the
+            // mouse, as Windows makes them when they are left to it.
+            case WM_POINTERDOWN:
+            case WM_POINTERUPDATE:
+            case WM_POINTERUP:
+            case WM_POINTERCAPTURECHANGED:
+                if (self->Pointer(message, wparam)) return 0;
+                break;
             // Windows counts up and right as positive; Luna counts down and right.
             case WM_MOUSEWHEEL: if (self->Wheel(0, -GET_WHEEL_DELTA_WPARAM(wparam))) return 0; break;
             case WM_MOUSEHWHEEL: if (self->Wheel(GET_WHEEL_DELTA_WPARAM(wparam), 0)) return TRUE; break;
@@ -495,6 +620,61 @@ class Player
         if (shown_width <= 0 || shown_height <= 0) return {50, 50};
         return {(x - (bounds.right - shown_width) / 2) / shown_width * 100,
                 (y - (bounds.bottom - shown_height) / 2) / shown_height * 100};
+    }
+
+    // The on-screen controller fills the window; it stays thumb-sized on a large screen.
+    void LayoutTouch()
+    {
+        if (!touch_) return;
+        RECT client{};
+        GetClientRect(window_, &client);
+        touch_->Layout(static_cast<float>(client.right), static_cast<float>(client.bottom),
+                       3.0f * static_cast<float>(GetDpiForWindow(window_)) / 96.0f);
+    }
+
+    // A finger on the touch screen. True when the on-screen controller has it.
+    bool Pointer(UINT message, WPARAM wparam)
+    {
+        if (!touch_) return false;
+        const UINT32 id = GET_POINTERID_WPARAM(wparam);
+        const bool owned = touch_fingers_.count(id) != 0;
+        if (message == WM_POINTERCAPTURECHANGED)
+        {
+            if (owned)
+            {
+                touch_->Drop(id);
+                touch_fingers_.erase(id);
+                InvalidateRect(window_, nullptr, FALSE);
+            }
+            return false;
+        }
+        POINTER_INPUT_TYPE type{};
+        POINTER_INFO info{};
+        if (!GetPointerType(id, &type) || type != PT_TOUCH || !GetPointerInfo(id, &info)) return false;
+        POINT point = info.ptPixelLocation;
+        ScreenToClient(window_, &point);
+        const auto x = static_cast<float>(point.x), y = static_cast<float>(point.y);
+        switch (message)
+        {
+        case WM_POINTERDOWN:
+            if (!Playing()) return false;
+            LayoutTouch();
+            if (!touch_->Begin(id, x, y)) return false;
+            touch_fingers_.insert(id);
+            break;
+        case WM_POINTERUPDATE:
+            if (!owned) return false;
+            touch_->Move(id, x, y);
+            break;
+        default:
+            if (!owned) return false;
+            touch_->Move(id, x, y);
+            touch_->End(id);
+            touch_fingers_.erase(id);
+            break;
+        }
+        InvalidateRect(window_, nullptr, FALSE);
+        return true;
     }
 
     bool MouseButton(int button, bool down)
@@ -649,6 +829,12 @@ class Player
                 InvalidateRect(window_, nullptr, FALSE);
             }
         }
+        if (touch_)
+        {
+            bool changed = touch_->SetControllerConnected(pad_connected_.load());
+            changed = touch_->Hold() || changed;
+            if (changed) InvalidateRect(window_, nullptr, FALSE);
+        }
         overlay_.Sample({session_.Stats().received_bytes, displayed_});
         if (overlay_.Visible() && (hud_.empty() || now >= next_hud_))
         {
@@ -688,6 +874,10 @@ class Player
             {
                 lunanx::input::GamepadState pad;
                 const bool connected = controllers.Read(pad);
+                // The on-screen controller adds its buttons and sticks, and
+                // steps aside while a controller is in hand.
+                pad_connected_ = connected;
+                if (touch_) pad = lunanx::input::MergeGamepads(pad, touch_->State());
                 if (connected)
                 {
                     controller_seen_ = true;
@@ -833,9 +1023,13 @@ class Player
     void Paint()
     {
         PAINTSTRUCT paint{};
-        const HDC dc = BeginPaint(window_, &paint);
+        const HDC window_dc = BeginPaint(window_, &paint);
         RECT bounds{};
         GetClientRect(window_, &bounds);
+        // With the on-screen controller, the picture and the controller are
+        // drawn off screen and shown together, so that it never flickers.
+        const bool layered = touch_ && Playing() && bounds.right > 0 && bounds.bottom > 0 && BackBuffer(window_dc, bounds);
+        const HDC dc = layered ? back_dc_ : window_dc;
         const auto* frame = displayed_frame_.get();
         if (!frame)
         {
@@ -937,7 +1131,68 @@ class Player
             SetBkMode(dc, TRANSPARENT);
             DrawTextW(dc, hud_.c_str(), -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
+        if (layered)
+        {
+            PaintTouch(dc, bounds);
+            BitBlt(window_dc, 0, 0, bounds.right, bounds.bottom, dc, 0, 0, SRCCOPY);
+        }
         EndPaint(window_, &paint);
+    }
+
+    bool BackBuffer(HDC window_dc, const RECT& bounds)
+    {
+        if (back_dc_ && back_width_ == bounds.right && back_height_ == bounds.bottom) return true;
+        ReleaseBackBuffer();
+        back_dc_ = CreateCompatibleDC(window_dc);
+        back_bitmap_ = back_dc_ ? CreateCompatibleBitmap(window_dc, bounds.right, bounds.bottom) : nullptr;
+        if (!back_bitmap_)
+        {
+            ReleaseBackBuffer();
+            return false;
+        }
+        back_original_ = SelectObject(back_dc_, back_bitmap_);
+        back_width_ = bounds.right;
+        back_height_ = bounds.bottom;
+        return true;
+    }
+
+    void ReleaseBackBuffer()
+    {
+        if (back_dc_)
+        {
+            if (back_original_) SelectObject(back_dc_, back_original_);
+            DeleteDC(back_dc_);
+        }
+        if (back_bitmap_) DeleteObject(back_bitmap_);
+        back_dc_ = nullptr;
+        back_bitmap_ = nullptr;
+        back_original_ = nullptr;
+        back_width_ = back_height_ = 0;
+    }
+
+    void PaintTouch(HDC dc, const RECT& bounds)
+    {
+        LayoutTouch();
+        if (!d2d_ && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_.GetAddressOf()))) return;
+        if (!write_ && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                                  reinterpret_cast<IUnknown**>(write_.GetAddressOf()))))
+            return;
+        if (!touch_target_)
+        {
+            // Pixels as they are: 96 DPI maps one unit to one pixel.
+            const auto properties = D2D1_RENDER_TARGET_PROPERTIES {D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}, 96, 96, D2D1_RENDER_TARGET_USAGE_NONE,
+                D2D1_FEATURE_LEVEL_DEFAULT};
+            if (FAILED(d2d_->CreateDCRenderTarget(&properties, touch_target_.GetAddressOf()))) return;
+            touch_target_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        }
+        if (FAILED(touch_target_->BindDC(dc, &bounds))) return;
+        touch_target_->BeginDraw();
+        {
+            Direct2DCanvas canvas(touch_target_.Get(), d2d_.Get(), write_.Get());
+            if (canvas.Ready()) touch_->Paint(canvas);
+        }
+        if (touch_target_->EndDraw() == D2DERR_RECREATE_TARGET) touch_target_.Reset();
     }
 
     HWND owner_, window_{};
@@ -976,6 +1231,18 @@ class Player
     // Ctrl+Alt+Shift+Z freed it; the last position gives movements.
     bool captured_ = false, freed_ = false, focused_ = true, have_mouse_ = false;
     int mouse_x_ = 0, mouse_y_ = 0;
+    // The on-screen controller on a touch screen, the fingers it holds, and
+    // whether a controller is in hand (read by the input thread).
+    std::unique_ptr<lunaone::desktop::TouchPad> touch_;
+    std::set<UINT32> touch_fingers_;
+    std::atomic<bool> pad_connected_{false};
+    HDC back_dc_{};
+    HBITMAP back_bitmap_{};
+    HGDIOBJ back_original_{};
+    int back_width_ = 0, back_height_ = 0;
+    ComPtr<ID2D1Factory> d2d_;
+    ComPtr<IDWriteFactory> write_;
+    ComPtr<ID2D1DCRenderTarget> touch_target_;
     std::string error_;
 };
 } // namespace

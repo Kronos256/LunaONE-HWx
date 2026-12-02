@@ -39,6 +39,8 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
@@ -254,6 +256,7 @@ public final class MainActivity extends Activity {
         current = this;
         tv = TvUi.enabled(this);
         if (tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        hideSystemBars();
         try {
             nativeConfigure(new File(getFilesDir(), "engine").getAbsolutePath());
             TouchGamepadView.nativeSetTouchScreen(touchScreen());
@@ -267,6 +270,29 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException error) {
             showLogin(error.getMessage());
         }
+    }
+
+    // The phone's own bar (Back, Home, recent apps) and the status bar stay
+    // hidden on every screen, not only in game: a swipe from the edge brings
+    // them back for a moment, over the screen.
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        // A dialog or the keyboard may have brought them back.
+        if (focused) hideSystemBars();
     }
 
     @Override protected void onPause() {
@@ -339,8 +365,8 @@ public final class MainActivity extends Activity {
         } else {
             body.setOnApplyWindowInsetsListener((view, insets) -> {
                 int horizontal = dp(20);
-                view.setPadding(horizontal + insets.getSystemWindowInsetLeft(), dp(16) + insets.getSystemWindowInsetTop(),
-                                horizontal + insets.getSystemWindowInsetRight(), dp(10) + insets.getSystemWindowInsetBottom());
+                int[] safe = TvUi.safeInsets(insets);
+                view.setPadding(horizontal + safe[0], dp(16) + safe[1], horizontal + safe[2], dp(10) + safe[3]);
                 return insets;
             });
             // Status/navigation bar insets are routed into catalog margins on Android 15+.
@@ -1162,8 +1188,7 @@ public final class MainActivity extends Activity {
         Job job = new Job(Screen.PLAYER);
         active = job;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        hideSystemBars();
         if (!tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         // Ask the TV for its game mode (ALLM over HDMI): its picture processing
         // otherwise adds several frames between a button press and the screen.
@@ -1199,7 +1224,15 @@ public final class MainActivity extends Activity {
         // not even its show/hide button, which holds for this game only.
         if (touch[0] != 0) {
             touchWanted = true;
-            touchPad = new TouchGamepadView(this, visible -> touchWanted = visible);
+            TouchGamepadView.nativeConfigure();
+            touchPad = new TouchGamepadView(this, new TouchGamepadView.Listener() {
+                @Override public void toggled(boolean visible) { touchWanted = visible; }
+                // Done in the editor shows the controller again, unless a controller is in hand.
+                @Override public void edited() {
+                    touchWanted = true;
+                    if (touchPad != null) touchPad.setControlsVisible(!controllerConnected());
+                }
+            });
             touchPad.setOpacity(touch[1] / 100f);
             touchPad.setControlsVisible(!controllerConnected());
             // Shown with the picture, so that it leaves the launch screen's buttons free.
@@ -1286,7 +1319,7 @@ public final class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setPreferMinimalPostProcessing(false);
         holdWifi(false);
-        getWindow().getDecorView().setSystemUiVisibility(0);
+        hideSystemBars();
         if (!tv) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         showCatalog(error.isEmpty() ? "Partie fermée." : error);
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "platform.hpp"
 
+#include <gtk/gtk.h>
+
 #if defined(__FreeBSD__)
 #include <array>
 #include <climits>
@@ -33,6 +35,13 @@ std::filesystem::path LogoPath()
     std::error_code error;
     return std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "LunaONE.png";
 #endif
+}
+
+bool HasTouchScreen()
+{
+    auto* display = gdk_display_get_default();
+    auto* seat = display ? gdk_display_get_default_seat(display) : nullptr;
+    return seat && (gdk_seat_get_capabilities(seat) & GDK_SEAT_CAPABILITY_TOUCH) != 0;
 }
 
 #if defined(__FreeBSD__)

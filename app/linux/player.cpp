@@ -2,6 +2,7 @@
 #include "player.hpp"
 #include "fullscreen.hpp"
 #include "../desktop/sdl_controllers.hpp"
+#include "../desktop/touch_pad.hpp"
 #include "artwork.hpp"
 #include "platform.hpp"
 #include "keyboard_mouse.hpp"
@@ -17,6 +18,7 @@
 
 #include <SDL.h>
 #include <gtk/gtk.h>
+#include <pango/pangocairo.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -39,6 +41,7 @@ extern "C" {
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -361,6 +364,126 @@ int BatteryPercent()
 }
 #endif
 
+// The on-screen controller drawn with Cairo, its text with Pango.
+class CairoCanvas final : public lunaone::desktop::TouchCanvas
+{
+  public:
+    explicit CairoCanvas(cairo_t* cr) : cr_(cr), layout_(pango_cairo_create_layout(cr))
+    {
+        cairo_set_line_join(cr_, CAIRO_LINE_JOIN_ROUND);
+        cairo_set_line_cap(cr_, CAIRO_LINE_CAP_ROUND);
+    }
+    ~CairoCanvas() override { g_object_unref(layout_); }
+    CairoCanvas(const CairoCanvas&) = delete;
+    CairoCanvas& operator=(const CairoCanvas&) = delete;
+
+    void Circle(float x, float y, float radius, std::uint32_t fill, std::uint32_t stroke, float line) override
+    {
+        cairo_new_path(cr_);
+        cairo_arc(cr_, x, y, radius, 0, 2 * G_PI);
+        Finish(fill, stroke, line);
+    }
+
+    void RoundRect(float left, float top, float width, float height, float radius, std::uint32_t fill,
+                   std::uint32_t stroke, float line) override
+    {
+        const double r = std::min({static_cast<double>(radius), width / 2.0, height / 2.0});
+        cairo_new_path(cr_);
+        if (r <= 0)
+        {
+            cairo_rectangle(cr_, left, top, width, height);
+        }
+        else
+        {
+            cairo_arc(cr_, left + width - r, top + r, r, -G_PI / 2, 0);
+            cairo_arc(cr_, left + width - r, top + height - r, r, 0, G_PI / 2);
+            cairo_arc(cr_, left + r, top + height - r, r, G_PI / 2, G_PI);
+            cairo_arc(cr_, left + r, top + r, r, G_PI, 3 * G_PI / 2);
+            cairo_close_path(cr_);
+        }
+        Finish(fill, stroke, line);
+    }
+
+    void Polygon(const std::vector<float>& points, std::uint32_t fill, std::uint32_t stroke, float line) override
+    {
+        cairo_new_path(cr_);
+        for (std::size_t i = 0; i + 1 < points.size(); i += 2)
+            (i == 0 ? cairo_move_to : cairo_line_to)(cr_, points[i], points[i + 1]);
+        cairo_close_path(cr_);
+        Finish(fill, stroke, line);
+    }
+
+    void Line(float x1, float y1, float x2, float y2, std::uint32_t color, float line) override
+    {
+        cairo_new_path(cr_);
+        cairo_move_to(cr_, x1, y1);
+        cairo_line_to(cr_, x2, y2);
+        Finish(0, color, line);
+    }
+
+    float TextWidth(const std::string& text, float size) override
+    {
+        Prepare(text, size);
+        PangoRectangle logical {};
+        pango_layout_get_pixel_extents(layout_, nullptr, &logical);
+        return static_cast<float>(logical.width);
+    }
+
+    void Text(const std::string& text, float x, float y, float size, std::uint32_t color) override
+    {
+        Prepare(text, size);
+        PangoRectangle logical {};
+        pango_layout_get_pixel_extents(layout_, nullptr, &logical);
+        Color(color);
+        cairo_move_to(cr_, x - logical.width / 2.0, y - logical.height / 2.0);
+        pango_cairo_show_layout(cr_, layout_);
+    }
+
+  private:
+    void Color(std::uint32_t argb)
+    {
+        cairo_set_source_rgba(cr_, ((argb >> 16) & 255) / 255.0, ((argb >> 8) & 255) / 255.0, (argb & 255) / 255.0,
+                              ((argb >> 24) & 255) / 255.0);
+    }
+
+    void Finish(std::uint32_t fill, std::uint32_t stroke, float line)
+    {
+        const bool edge = (stroke >> 24) != 0 && line > 0;
+        if ((fill >> 24) != 0)
+        {
+            Color(fill);
+            if (edge) cairo_fill_preserve(cr_);
+            else cairo_fill(cr_);
+        }
+        if (edge)
+        {
+            Color(stroke);
+            cairo_set_line_width(cr_, line);
+            cairo_stroke(cr_);
+        }
+        cairo_new_path(cr_);
+    }
+
+    void Prepare(const std::string& text, float size)
+    {
+        auto* font = pango_font_description_from_string("Sans Bold");
+        pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+        pango_layout_set_font_description(layout_, font);
+        pango_font_description_free(font);
+        pango_layout_set_text(layout_, text.c_str(), -1);
+    }
+
+    cairo_t* cr_;
+    PangoLayout* layout_;
+};
+
+// A pointer event that GTK made from a finger on a touch screen.
+bool FromTouchScreen(GdkEvent* event)
+{
+    auto* device = gdk_event_get_source_device(event);
+    return device && gdk_device_get_source(device) == GDK_SOURCE_TOUCHSCREEN;
+}
+
 struct Presentation
 {
     GtkWidget* window; GtkWidget* video; GtkWidget* hud; GtkWidget* status;
@@ -390,6 +513,12 @@ struct Presentation
     // The desktop refused the grab: not retried every tick, only on a click.
     bool grab_refused = false;
     double mouse_x = 0, mouse_y = 0, wheel_x = 0, wheel_y = 0;
+    // The on-screen controller on a touch screen, unless turned off in the
+    // settings: the fingers it holds, and the finger used as the mouse.
+    std::unique_ptr<lunaone::desktop::TouchPad> touch;
+    std::set<GdkEventSequence*> touch_fingers;
+    GdkEventSequence* mouse_finger = nullptr;
+    std::atomic<bool> pad_connected{false};
 
     // Keyboard and mouse go to the game once it shows, as on Luna's web client.
     bool Playing() const { return !launching.load() && frame != nullptr; }
@@ -452,6 +581,30 @@ void Capture(Presentation& player, bool capture)
     if (!grabbed) return;
     player.captured = true;
     Recenter(player);
+}
+
+// A finger outside the on-screen controller is the mouse: it presses where
+// it lands, drags, and lets go when it lifts. 0 lands, 1 moves, 2 lifts.
+void TouchMouse(Presentation& player, double x, double y, int phase)
+{
+    const double dx = phase != 0 && player.have_mouse ? x - player.mouse_x : 0;
+    const double dy = phase != 0 && player.have_mouse ? y - player.mouse_y : 0;
+    player.mouse_x = x;
+    player.mouse_y = y;
+    player.have_mouse = true;
+    const auto [x_percent, y_percent] = Percent(player, x, y);
+    player.session.SendMouseMotion(static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)), x_percent,
+                                   y_percent);
+    if (phase != 1)
+        player.session.SendMouseButton(lunanx::input::kMouseLeft, phase == 0);
+}
+
+// The on-screen controller fills the window; it stays thumb-sized on a large screen.
+void LayoutTouch(Presentation& player)
+{
+    if (player.touch)
+        player.touch->Layout(static_cast<float>(gtk_widget_get_allocated_width(player.video)),
+                             static_cast<float>(gtk_widget_get_allocated_height(player.video)), 3.0f);
 }
 
 // Keys still held when the window loses focus would stay held in the game.
@@ -588,6 +741,9 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         ConfirmCancel(*static_cast<Presentation*>(data));
     })), &state);
     state.cancel = cancel_launch;
+    // The on-screen controller, on a touch screen, unless the settings turned it off.
+    if (settings.touch_controls && HasTouchScreen())
+        state.touch = std::make_unique<lunaone::desktop::TouchPad>(settings);
     std::atomic<bool> exit_requested{false};
     state.exit_requested = &exit_requested;
     struct LaunchTimer { Presentation& player; Pic& folded_cover; std::atomic<bool>& exit_requested; };
@@ -653,9 +809,62 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         return FALSE;
     })), &state);
     gtk_widget_add_events(canvas, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
-                                  GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK);
+                                  GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK | GDK_TOUCH_MASK);
+    // With the on-screen controller, LunaONE reads the fingers itself: those
+    // on its controls play, the first one elsewhere is the mouse.
+    g_signal_connect(canvas, "touch-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventTouch* event, gpointer data) -> gboolean {
+        auto& player = *static_cast<Presentation*>(data);
+        if (!player.touch) return FALSE;
+        const auto finger = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(event->sequence));
+        const bool owned = player.touch_fingers.count(event->sequence) != 0;
+        switch (event->type)
+        {
+        case GDK_TOUCH_BEGIN:
+            if (!player.Playing()) return TRUE;
+            LayoutTouch(player);
+            if (player.touch->Begin(finger, static_cast<float>(event->x), static_cast<float>(event->y)))
+                player.touch_fingers.insert(event->sequence);
+            else if (!player.mouse_finger)
+            {
+                player.mouse_finger = event->sequence;
+                TouchMouse(player, event->x, event->y, 0);
+            }
+            break;
+        case GDK_TOUCH_UPDATE:
+            if (owned) player.touch->Move(finger, static_cast<float>(event->x), static_cast<float>(event->y));
+            else if (event->sequence == player.mouse_finger && player.Playing()) TouchMouse(player, event->x, event->y, 1);
+            break;
+        case GDK_TOUCH_END:
+        case GDK_TOUCH_CANCEL:
+            if (owned)
+            {
+                if (event->type == GDK_TOUCH_END)
+                {
+                    player.touch->Move(finger, static_cast<float>(event->x), static_cast<float>(event->y));
+                    player.touch->End(finger);
+                }
+                else
+                {
+                    player.touch->Drop(finger);
+                }
+                player.touch_fingers.erase(event->sequence);
+            }
+            else if (event->sequence == player.mouse_finger)
+            {
+                player.mouse_finger = nullptr;
+                if (player.Playing()) TouchMouse(player, event->x, event->y, 2);
+            }
+            break;
+        default:
+            return FALSE;
+        }
+        gtk_widget_queue_draw(widget);
+        return TRUE;
+    })), &state);
     g_signal_connect(canvas, "motion-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventMotion* event, gpointer data) -> gboolean {
         auto& player = *static_cast<Presentation*>(data);
+        // The fingers are read as touches.
+        if (player.touch && FromTouchScreen(reinterpret_cast<GdkEvent*>(event))) return TRUE;
         const double dx = player.have_mouse ? event->x - player.mouse_x : 0;
         const double dy = player.have_mouse ? event->y - player.mouse_y : 0;
         player.mouse_x = event->x;
@@ -670,6 +879,8 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     })), &state);
     const auto button = +[](GtkWidget*, GdkEventButton* event, gpointer data) -> gboolean {
         auto& player = *static_cast<Presentation*>(data);
+        // The fingers are read as touches.
+        if (player.touch && FromTouchScreen(reinterpret_cast<GdkEvent*>(event))) return TRUE;
         // GTK repeats double and triple clicks as extra events: the game counts clicks itself.
         if (!player.Playing() || (event->type != GDK_BUTTON_PRESS && event->type != GDK_BUTTON_RELEASE)) return FALSE;
         const bool down = event->type == GDK_BUTTON_PRESS;
@@ -725,6 +936,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         if (!frame) return FALSE;
         const double width = gtk_widget_get_allocated_width(widget), height = gtk_widget_get_allocated_height(widget);
         const double factor = std::min(width / frame->width, height / frame->height);
+        cairo_save(cr);
         cairo_translate(cr, (width - factor * frame->width) / 2, (height - factor * frame->height) / 2);
         cairo_scale(cr, factor, factor);
         auto surface = cairo_image_surface_create_for_data(frame->pixels.data(), CAIRO_FORMAT_RGB24,
@@ -732,6 +944,14 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         cairo_set_source_surface(cr, surface, 0, 0);
         cairo_paint(cr);
         cairo_surface_destroy(surface);
+        cairo_restore(cr);
+        // The on-screen controller over the game.
+        if (player.touch && player.Playing())
+        {
+            LayoutTouch(player);
+            CairoCanvas pad(cr);
+            player.touch->Paint(pad);
+        }
         if (std::exchange(player.updated, false)) ++player.displayed;
         return FALSE;
     })), &state);
@@ -746,9 +966,14 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         std::uint32_t previous = 0;
         while (!stop)
         {
-            const auto pad = input.Read();
-            const std::uint32_t pressed = pad.buttons & ~previous;
-            previous = pad.buttons;
+            auto pad = input.Read();
+            // The on-screen controller adds its buttons and sticks, and steps
+            // aside while a controller is in hand.
+            state.pad_connected = input.Connected();
+            const auto held = pad;
+            if (state.touch) pad = lunanx::input::MergeGamepads(pad, state.touch->State());
+            const std::uint32_t pressed = held.buttons & ~previous;
+            previous = held.buttons;
             if (lunanx::input::ExitStreamChord(pad))
             {
                 exit_requested = true;
@@ -825,6 +1050,12 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             const bool relative = player.session.PointerRelative();
             if (!relative) player.freed = player.grab_refused = false;
             Capture(player, focused && relative && !player.freed && player.Playing());
+        }
+        if (player.touch)
+        {
+            bool changed = player.touch->SetControllerConnected(player.pad_connected.load());
+            changed = player.touch->Hold() || changed;
+            if (changed && player.Playing()) gtk_widget_queue_draw(player.video);
         }
         player.overlay.Sample({player.session.Stats().received_bytes, player.displayed});
         const auto now = Clock::now();

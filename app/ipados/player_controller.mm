@@ -323,12 +323,27 @@ struct Playback
         _touchPad = [[LunaTouchGamepadView alloc] initWithFrame:self.view.bounds];
         _touchPad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [_touchPad setControlsOpacity:preferences.touch_opacity / 100.0];
+        [_touchPad setControlsSize:preferences.touch_size layout:preferences.touch_layout];
         [_touchPad setControlsVisible:!_padConnected];
         // Show/hide holds for this game only; the setting stays as it is.
         __weak LunaPlayerController* weakSelf = self;
         [_touchPad setToggleHandler:[weakSelf](bool visible) {
             if (LunaPlayerController* strongSelf = weakSelf)
                 strongSelf->_touchWanted = visible;
+        }];
+        // Done in the editor: its size, opacity and places become the
+        // settings', and the controller shows again unless a controller is in hand.
+        [_touchPad setLayoutHandler:[weakSelf](int size, int opacity, const std::string& layout) {
+            auto settings = lunanx::LoadPlaybackPreferences();
+            settings.touch_size = size;
+            settings.touch_opacity = opacity;
+            settings.touch_layout = layout;
+            lunanx::SavePlaybackPreferences(settings);
+            if (LunaPlayerController* strongSelf = weakSelf)
+            {
+                strongSelf->_touchWanted = YES;
+                [strongSelf->_touchPad setControlsVisible:!strongSelf->_padConnected];
+            }
         }];
         [self.view addSubview:_touchPad];
     }

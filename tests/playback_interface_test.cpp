@@ -135,6 +135,25 @@ int main()
             return choice.title == Tr("Manette tactile");
         });
         assert(shown != touch_rows.end() && shown->selected == 1);
+        const auto size = std::ranges::find_if(touch_rows, [](const auto& choice) {
+            return choice.title == Tr("Taille de la manette tactile");
+        });
+        assert(size != touch_rows.end() && size->labels[size->selected] == "100 %" && size->labels.front() == "20 %");
+        auto smaller = rows_settings;
+        size->apply(smaller, 5);
+        assert(smaller.touch_size == 70);
+        // The layout row: back to the usual one forgets the editor's choices.
+        auto custom = rows_settings;
+        custom.touch_layout = "w-dpad=2100,4500,120";
+        const auto custom_rows = PlaybackChoices(custom, false, false, false, true);
+        const auto layout = std::ranges::find_if(custom_rows, [](const auto& choice) {
+            return choice.title == Tr("Disposition de la manette tactile");
+        });
+        assert(layout != custom_rows.end() && layout->selected == 1 && layout->labels.size() == 2);
+        layout->apply(custom, 1);
+        assert(!custom.touch_layout.empty());
+        layout->apply(custom, 0);
+        assert(custom.touch_layout.empty());
     }
     auto changed = rows_settings;
     row("Images par seconde").apply(changed, 0);

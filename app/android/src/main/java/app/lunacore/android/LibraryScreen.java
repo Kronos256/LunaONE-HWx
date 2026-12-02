@@ -107,10 +107,11 @@ final class LibraryScreen extends FrameLayout {
         this.actions = actions;
         setBackgroundColor(BACKGROUND);
         setOnApplyWindowInsetsListener((view, insets) -> {
-            insetLeft = insets.getSystemWindowInsetLeft();
-            insetTop = insets.getSystemWindowInsetTop();
-            insetRight = insets.getSystemWindowInsetRight();
-            insetBottom = insets.getSystemWindowInsetBottom();
+            int[] safe = TvUi.safeInsets(insets);
+            insetLeft = safe[0];
+            insetTop = safe[1];
+            insetRight = safe[2];
+            insetBottom = safe[3];
             scheduleRender();
             return insets;
         });

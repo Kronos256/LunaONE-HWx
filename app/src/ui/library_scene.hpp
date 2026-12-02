@@ -103,6 +103,9 @@ class SceneHost
     // A touch screen with no mouse or keyboard: the hints, the settings and
     // the search keyboard follow it.
     virtual bool TouchScreen() { return false; }
+    // The players show the on-screen controller: on a touch screen, also
+    // beside a keyboard and a mouse (a Windows or Linux tablet or laptop).
+    virtual bool TouchControls() { return TouchScreen(); }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;

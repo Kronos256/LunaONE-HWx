@@ -20,6 +20,11 @@ UIColor* Fill() { return [UIColor colorWithWhite:0 alpha:.55]; }
 UIColor* PressedFill() { return [UIColor colorWithWhite:1 alpha:.55]; }
 UIColor* Stroke() { return [UIColor colorWithWhite:1 alpha:.85]; }
 UIColor* Ink() { return UIColor.whiteColor; }
+// The editor: the part being moved, and its Done button.
+UIColor* Selection() { return [UIColor colorWithRed:.3 green:.76 blue:1 alpha:1]; }
+UIColor* Primary() { return [UIColor colorWithRed:.42 green:.3 blue:.95 alpha:.95]; }
+UIColor* ToolFill() { return [UIColor colorWithWhite:0 alpha:.72]; }
+
 // Xbox's View button: two overlapping squares.
 UIBezierPath* ViewGlyph(const TouchShape& s)
 {
@@ -98,8 +103,34 @@ std::string Signature(const std::vector<TouchShape>& shapes)
     std::string signature;
     for (const auto& s : shapes)
         signature += std::to_string(static_cast<int>(s.kind)) + s.label + std::to_string(s.x) + ',' + std::to_string(s.y) +
-                     ',' + std::to_string(s.w) + ';';
+                     ',' + std::to_string(s.w) + ',' + std::to_string(s.selected) + std::to_string(s.masked) + ';';
     return signature;
+}
+
+// A label's font: proportional to its button, smaller if the text would not fit.
+UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
+{
+    CGFloat size = 0;
+    switch (s.kind)
+    {
+    case TouchShape::Kind::Pill:
+        size = s.h * .46;
+        width = s.w * .86;
+        break;
+    case TouchShape::Kind::Text:
+        size = s.h;
+        width = s.w;
+        break;
+    default:
+        size = s.w * .64;
+        width = s.w * 1.8;
+        break;
+    }
+    auto font = [UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
+    const CGFloat needed = [text sizeWithAttributes:@{NSFontAttributeName: font}].width;
+    if (needed > width && needed > 0)
+        font = [UIFont systemFontOfSize:std::max<CGFloat>(6, size * width / needed) weight:UIFontWeightSemibold];
+    return font;
 }
 } // namespace
 
@@ -108,12 +139,14 @@ std::string Signature(const std::vector<TouchShape>& shapes)
     lunanx::input::TouchGamepad _pad;
     std::function<void(const lunanx::input::GamepadState&)> _stateHandler;
     std::function<void(bool)> _toggleHandler;
+    std::function<void(int, int, const std::string&)> _layoutHandler;
     lunanx::input::GamepadState _sent;
     std::vector<ShapeLayers> _layers;
     std::string _signature;
     CALayer* _controls;
     CALayer* _toggle;
-    CGFloat _opacity;
+    // The editor's text and buttons, always fully opaque.
+    CALayer* _tools;
     UIImpactFeedbackGenerator* _haptic;
 }
 
@@ -127,9 +160,10 @@ std::string Signature(const std::vector<TouchShape>& shapes)
         self.isAccessibilityElement = NO;
         _controls = [CALayer layer];
         _toggle = [CALayer layer];
+        _tools = [CALayer layer];
         [self.layer addSublayer:_controls];
         [self.layer addSublayer:_toggle];
-        _opacity = .6;
+        [self.layer addSublayer:_tools];
         [self applyOpacity];
         _haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     }
@@ -138,6 +172,7 @@ std::string Signature(const std::vector<TouchShape>& shapes)
 
 - (void)setStateHandler:(std::function<void(const lunanx::input::GamepadState&)>)handler { _stateHandler = std::move(handler); }
 - (void)setToggleHandler:(std::function<void(bool)>)handler { _toggleHandler = std::move(handler); }
+- (void)setLayoutHandler:(std::function<void(int, int, const std::string&)>)handler { _layoutHandler = std::move(handler); }
 - (BOOL)controlsVisible { return _pad.Visible(); }
 
 - (void)setControlsVisible:(BOOL)visible
@@ -146,19 +181,29 @@ std::string Signature(const std::vector<TouchShape>& shapes)
     [self refresh];
 }
 
+- (void)setControlsSize:(int)percent layout:(const std::string&)layout
+{
+    _pad.SetSize(percent);
+    _pad.LoadLayout(layout);
+    [self refresh];
+}
+
 - (void)setControlsOpacity:(CGFloat)opacity
 {
-    _opacity = std::clamp<CGFloat>(opacity, .05, 1);
-    [self applyOpacity];
+    _pad.SetOpacity(static_cast<int>(std::lround(std::clamp<CGFloat>(opacity, .05, 1) * 100)));
+    [self refresh];
 }
 
 - (void)applyOpacity
 {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _controls.opacity = static_cast<float>(_opacity);
+    // The editor shows the opacity being chosen over the game as it is, but
+    // never so faint that the controls cannot be found to move them.
+    const CGFloat opacity = _pad.Opacity() / 100.0;
+    _controls.opacity = static_cast<float>(_pad.Editing() ? std::max<CGFloat>(opacity, .2) : opacity);
     // The show/hide button stays discreet, and never fades out of sight.
-    _toggle.opacity = static_cast<float>(_pad.Visible() ? std::max<CGFloat>(_opacity, .35) : .4);
+    _toggle.opacity = static_cast<float>(_pad.Visible() ? std::max<CGFloat>(opacity, .35) : .4);
     [CATransaction commit];
 }
 
@@ -167,8 +212,11 @@ std::string Signature(const std::vector<TouchShape>& shapes)
     [super layoutSubviews];
     const auto size = self.bounds.size;
     const auto safe = self.safeAreaInsets;
-    _pad.Layout(size.width, size.height, safe.left, safe.top, safe.right, safe.bottom, 4.2);
-    _controls.frame = _toggle.frame = self.bounds;
+    // An iPad's points are larger than an iPhone's: a smaller limit keeps the
+    // controls thumb-sized instead of covering the game.
+    const bool tablet = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+    _pad.Layout(size.width, size.height, safe.left, safe.top, safe.right, safe.bottom, tablet ? 3.3 : 4.2);
+    _controls.frame = _toggle.frame = _tools.frame = self.bounds;
     [self refresh];
 }
 
@@ -180,26 +228,60 @@ std::string Signature(const std::vector<TouchShape>& shapes)
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event
 {
-    // Touches outside the controls reach the views below.
+    // Touches outside the controls reach the views below; in the editor, none do.
     return _pad.Hits(point.x, point.y);
+}
+
+- (void)addLabel:(const TouchShape&)s to:(CALayer*)parent scale:(CGFloat)scale
+{
+    auto string = [NSString stringWithUTF8String:s.label.c_str()];
+    CGFloat width = 0;
+    auto font = LabelFont(s, string, width);
+    auto text = [CATextLayer layer];
+    text.string = string;
+    text.font = (__bridge CFTypeRef)font;
+    text.fontSize = font.pointSize;
+    text.alignmentMode = kCAAlignmentCenter;
+    text.foregroundColor = Ink().CGColor;
+    text.contentsScale = scale;
+    if (s.kind == TouchShape::Kind::Text)
+    {
+        // The editor's help and size, on a dark band that keeps them legible.
+        const CGFloat measured = std::min(width, [string sizeWithAttributes:@{NSFontAttributeName: font}].width);
+        const CGFloat pad = font.pointSize * .7, height = font.pointSize * 1.6;
+        auto band = [CALayer layer];
+        band.frame = CGRectMake(s.x - measured / 2 - pad, s.y - height / 2, measured + 2 * pad, height);
+        band.backgroundColor = ToolFill().CGColor;
+        band.cornerRadius = height / 2;
+        [parent addSublayer:band];
+        width = measured + 2;
+    }
+    text.frame = CGRectMake(s.x - width / 2, s.y - font.lineHeight / 2, width, font.lineHeight * 1.1);
+    [parent addSublayer:text];
 }
 
 - (void)rebuild:(const std::vector<TouchShape>&)shapes
 {
-    for (CALayer* layer in [_controls.sublayers copy])
-        [layer removeFromSuperlayer];
-    for (CALayer* layer in [_toggle.sublayers copy])
-        [layer removeFromSuperlayer];
+    for (CALayer* root : @[_controls, _toggle, _tools])
+        for (CALayer* layer in [root.sublayers copy])
+            [layer removeFromSuperlayer];
     _layers.clear();
     const CGFloat unit = _pad.Unit(), line = std::max<CGFloat>(1, unit * .45);
     const CGFloat scale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
     for (const auto& s : shapes)
     {
-        CALayer* parent = s.kind == TouchShape::Kind::Toggle ? _toggle : _controls;
+        const bool tool = s.role != TouchShape::Role::Control;
+        CALayer* root = tool ? _tools : s.kind == TouchShape::Kind::Toggle ? _toggle : _controls;
+        // One layer per control, so that a part hidden in game shows faintly
+        // in the editor.
+        CALayer* parent = [CALayer layer];
+        parent.frame = root.bounds;
+        parent.opacity = s.masked ? (s.selected ? .55f : .3f) : 1;
+        [root addSublayer:parent];
         ShapeLayers layers;
         auto base = [CAShapeLayer layer];
-        base.lineWidth = line;
-        base.strokeColor = Stroke().CGColor;
+        base.lineWidth = s.selected ? line * 2 : line;
+        base.strokeColor = (s.selected ? Selection() : Stroke()).CGColor;
         base.fillColor = Fill().CGColor;
         switch (s.kind)
         {
@@ -210,6 +292,9 @@ std::string Signature(const std::vector<TouchShape>& shapes)
         case TouchShape::Kind::DPad:
             base.path = Cross(s).CGPath;
             base.lineJoin = kCALineJoinRound;
+            break;
+        case TouchShape::Kind::Text:
+            base.path = nil;
             break;
         default:
             base.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(s.x - s.w, s.y - s.w, 2 * s.w, 2 * s.w)].CGPath;
@@ -263,7 +348,7 @@ std::string Signature(const std::vector<TouchShape>& shapes)
             glyph.lineCap = kCALineCapRound;
             [parent addSublayer:glyph];
         }
-        else if (s.label == "<" || s.label == ">")
+        else if (!tool && (s.label == "<" || s.label == ">"))
         {
             auto glyph = [CAShapeLayer layer];
             glyph.path = (s.label == "<" ? ViewGlyph(s) : MenuGlyph(s)).CGPath;
@@ -275,17 +360,7 @@ std::string Signature(const std::vector<TouchShape>& shapes)
         }
         else if (!s.label.empty())
         {
-            auto text = [CATextLayer layer];
-            const CGFloat size = unit * 4.4;
-            text.string = [NSString stringWithUTF8String:s.label.c_str()];
-            text.font = (__bridge CFTypeRef)[UIFont systemFontOfSize:size weight:UIFontWeightSemibold];
-            text.fontSize = size;
-            text.alignmentMode = kCAAlignmentCenter;
-            text.foregroundColor = Ink().CGColor;
-            text.contentsScale = scale;
-            const CGFloat width = s.kind == TouchShape::Kind::Pill ? s.w : 2 * s.w;
-            text.frame = CGRectMake(s.x - width / 2, s.y - size * .62, width, size * 1.3);
-            [parent addSublayer:text];
+            [self addLabel:s to:parent scale:scale];
         }
         _layers.push_back(std::move(layers));
     }
@@ -307,7 +382,9 @@ std::string Signature(const std::vector<TouchShape>& shapes)
         const auto& s = shapes[i];
         auto& layers = _layers[i];
         const bool lit = s.pressed && s.kind != TouchShape::Kind::DPad && s.kind != TouchShape::Kind::Stick;
-        layers.base.fillColor = (lit ? PressedFill() : Fill()).CGColor;
+        UIColor* fill = s.role == TouchShape::Role::Primary ? Primary() : s.role == TouchShape::Role::Tool ? ToolFill() : Fill();
+        if (s.kind != TouchShape::Kind::Text)
+            layers.base.fillColor = (lit ? PressedFill() : fill).CGColor;
         if (layers.knob)
         {
             layers.knob.position = CGPointMake(s.knob_x, s.knob_y);
@@ -343,15 +420,28 @@ static std::uint64_t FingerOf(UITouch* touch)
     return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)touch));
 }
 
+// Show/hide held down opens the editor without waiting for the finger to lift.
+- (void)checkHold
+{
+    if (!_pad.Hold(CACurrentMediaTime()))
+        return;
+    [_haptic impactOccurred];
+    [self refresh];
+}
+
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
+    const double now = CACurrentMediaTime();
     for (UITouch* touch in touches)
     {
         const auto point = [touch locationInView:self];
-        _pad.Begin(FingerOf(touch), point.x, point.y);
+        _pad.Begin(FingerOf(touch), point.x, point.y, now);
     }
     [_haptic prepare];
     [self refresh];
+    if (!_pad.Editing())
+        [self performSelector:@selector(checkHold) withObject:nil
+                   afterDelay:lunanx::input::TouchGamepad::kHoldSeconds + .05];
 }
 
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
@@ -366,16 +456,27 @@ static std::uint64_t FingerOf(UITouch* touch)
 
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
-    bool toggled = false;
+    const double now = CACurrentMediaTime();
+    bool toggled = false, started = false, finished = false;
     for (UITouch* touch in touches)
     {
         const auto point = [touch locationInView:self];
         _pad.Move(FingerOf(touch), point.x, point.y);
-        toggled = _pad.End(FingerOf(touch)) || toggled;
+        switch (_pad.End(FingerOf(touch), now))
+        {
+        case lunanx::input::TouchEvent::Toggled: toggled = true; break;
+        case lunanx::input::TouchEvent::EditStarted: started = true; break;
+        case lunanx::input::TouchEvent::EditFinished: finished = true; break;
+        case lunanx::input::TouchEvent::None: break;
+        }
     }
+    if (started)
+        [_haptic impactOccurred];
     [self refresh];
     if (toggled && _toggleHandler)
         _toggleHandler(_pad.Visible());
+    if (finished && _layoutHandler)
+        _layoutHandler(_pad.Size(), _pad.Opacity(), _pad.SaveLayout());
 }
 
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event

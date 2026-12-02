@@ -8,6 +8,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -17,38 +18,54 @@ import android.view.WindowInsets;
 // The on-screen controller over the game picture, laid out as an Xbox
 // controller: two sticks, a D-pad, A B X Y, the shoulders and triggers, the
 // stick buttons, View and Menu, and a small button at the top that shows or
-// hides them. The layout and the fingers are
-// handled natively (input/touch_gamepad.hpp), as on the iPhone.
+// hides them. Held down, that button opens the editor, where each control can
+// be moved and resized. The layout, the fingers and the editor are handled
+// natively (input/touch_gamepad.hpp), as on the iPhone.
 final class TouchGamepadView extends View {
     interface Listener {
         // The show/hide button changed the visibility.
         void toggled(boolean visible);
+        // Done closed the editor; its size, opacity and layout are already saved.
+        void edited();
     }
 
     static native void nativeSetTouchScreen(boolean present);
     private static native void nativeLayout(float width, float height, float left, float top, float right, float bottom,
                                             float maxUnit);
-    private static native int nativeTouch(int action, int finger, float x, float y);
+    private static native int nativeTouch(int action, int finger, float x, float y, double time);
+    private static native boolean nativeHold(double time);
+    private static native boolean nativeEditing();
+    static native void nativeConfigure();
     static native void nativeReset();
     private static native boolean nativeVisible();
     private static native void nativeSetVisible(boolean visible);
+    private static native void nativeSetOpacity(int percent);
+    private static native int nativeOpacity();
     private static native float nativeUnit();
     private static native float[] nativeShapes();
+    private static native String[] nativeLabels();
     static native int[] nativePreferences();
 
-    // The label numbers of touch_bridge.cpp.
-    private static final String[] LABELS = {"", "LT", "LB", "RT", "RB", "LS", "RS", "K", "<", ">", "A", "B", "X", "Y"};
-    private static final int CIRCLE = 0, PILL = 1, DPAD = 2, STICK = 3, TOGGLE = 4;
+    private static final int CIRCLE = 0, PILL = 1, DPAD = 2, STICK = 3, TOGGLE = 4, TEXT = 5;
     private static final int UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8;
+    private static final int VALUES = 12;
+    // The editor: the part being moved, and its Done button.
+    private static final int SELECTION = 0xff4cc2ff, PRIMARY = 0xf26b4df2, TOOL_FILL = 0xb8000000;
 
     private final Listener listener;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG),
         ink = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG),
-        lit = new Paint(Paint.ANTI_ALIAS_FLAG), glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
+        lit = new Paint(Paint.ANTI_ALIAS_FLAG), glyph = new Paint(Paint.ANTI_ALIAS_FLAG),
+        band = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF rect = new RectF();
-    private float opacity = 0.6f;
     private int insetLeft, insetTop, insetRight, insetBottom;
+    private final Runnable hold = () -> {
+        if (nativeHold(SystemClock.uptimeMillis() / 1000.0)) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            invalidate();
+        }
+    };
 
     TouchGamepadView(Context context, Listener listener) {
         super(context);
@@ -60,12 +77,13 @@ final class TouchGamepadView extends View {
         glyph.setStrokeCap(Paint.Cap.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        band.setColor(TOOL_FILL);
         setHapticFeedbackEnabled(true);
     }
 
     // 0.05 to 1. The show/hide button stays faintly visible, so it can always be found.
     void setOpacity(float value) {
-        opacity = Math.max(0.05f, Math.min(1f, value));
+        nativeSetOpacity(Math.round(Math.max(0.05f, Math.min(1f, value)) * 100));
         invalidate();
     }
 
@@ -101,74 +119,103 @@ final class TouchGamepadView extends View {
         layoutControls();
     }
 
+    @Override protected void onDetachedFromWindow() {
+        removeCallbacks(hold);
+        super.onDetachedFromWindow();
+    }
+
     private void layoutControls() {
         if (getWidth() <= 0 || getHeight() <= 0) return;
         float density = getResources().getDisplayMetrics().density;
-        nativeLayout(getWidth(), getHeight(), insetLeft, insetTop, insetRight, insetBottom, 4.2f * density);
+        // A tablet gets a smaller limit, so that the controls stay thumb-sized
+        // instead of covering the game.
+        boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
+        nativeLayout(getWidth(), getHeight(), insetLeft, insetTop, insetRight, insetBottom,
+                     (tablet ? 3.3f : 4.2f) * density);
         invalidate();
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
         int index = event.getActionIndex();
+        double time = event.getEventTime() / 1000.0;
         int flags = 0;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
-                flags = nativeTouch(0, event.getPointerId(index), event.getX(index), event.getY(index));
+                flags = nativeTouch(0, event.getPointerId(index), event.getX(index), event.getY(index), time);
                 // A first finger outside the controls goes to the views below.
                 if (action == MotionEvent.ACTION_DOWN && (flags & 1) == 0) return false;
+                // Show/hide held down opens the editor.
+                removeCallbacks(hold);
+                postDelayed(hold, 650);
                 break;
             case MotionEvent.ACTION_MOVE:
                 for (int i = 0; i < event.getPointerCount(); i++)
-                    flags |= nativeTouch(1, event.getPointerId(i), event.getX(i), event.getY(i));
+                    flags |= nativeTouch(1, event.getPointerId(i), event.getX(i), event.getY(i), time);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-                flags = nativeTouch(2, event.getPointerId(index), event.getX(index), event.getY(index));
+                flags = nativeTouch(2, event.getPointerId(index), event.getX(index), event.getY(index), time);
                 break;
             case MotionEvent.ACTION_CANCEL:
                 for (int i = 0; i < event.getPointerCount(); i++)
-                    nativeTouch(3, event.getPointerId(i), event.getX(i), event.getY(i));
+                    nativeTouch(3, event.getPointerId(i), event.getX(i), event.getY(i), time);
                 break;
             default:
                 return true;
         }
         if ((flags & 4) != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if ((flags & 8) != 0) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         if ((flags & 2) != 0 && listener != null) listener.toggled(nativeVisible());
+        if ((flags & 16) != 0 && listener != null) listener.edited();
         invalidate();
         return true;
     }
 
     @Override protected void onDraw(Canvas canvas) {
         float[] shapes = nativeShapes();
-        if (shapes == null) return;
+        String[] labels = nativeLabels();
+        if (shapes == null || labels == null) return;
+        boolean editing = nativeEditing();
+        // The editor shows the opacity being chosen over the game as it is,
+        // but never so faint that the controls cannot be found to move them.
+        float opacity = nativeOpacity() / 100f;
+        float controls = editing ? Math.max(opacity, 0.2f) : opacity;
         float unit = nativeUnit();
         float line = Math.max(1f, unit * 0.45f);
         boolean visible = nativeVisible();
-        stroke.setStrokeWidth(line);
         glyph.setStrokeWidth(line);
-        text.setTextSize(unit * 4.4f);
-        for (int i = 0; i + 9 < shapes.length; i += 10) {
+        for (int i = 0; i + VALUES - 1 < shapes.length; i += VALUES) {
             int kind = (int) shapes[i];
             float x = shapes[i + 1], y = shapes[i + 2], w = shapes[i + 3], h = shapes[i + 4];
             boolean pressed = shapes[i + 5] != 0;
             float knobX = shapes[i + 6], knobY = shapes[i + 7];
             int dpad = (int) shapes[i + 8];
-            String label = LABELS[Math.max(0, Math.min(LABELS.length - 1, (int) shapes[i + 9]))];
-            // The show/hide button stays discreet, and never fades out of sight.
-            float alpha = kind == TOGGLE ? (visible ? Math.max(opacity, 0.35f) : 0.4f) : opacity;
+            boolean selected = shapes[i + 9] != 0;
+            int role = (int) shapes[i + 10];
+            // A part hidden in game shows faintly in the editor.
+            float masked = shapes[i + 11] != 0 ? 0.3f : 1f;
+            String label = i / VALUES < labels.length && labels[i / VALUES] != null ? labels[i / VALUES] : "";
+            // The show/hide button stays discreet, and never fades out of sight;
+            // the editor's own buttons are always fully visible.
+            float alpha = role != 0 ? 1f : kind == TOGGLE ? (visible ? Math.max(opacity, 0.35f) : 0.4f) : controls * masked;
             boolean lit = pressed && kind != DPAD && kind != STICK;
-            fill.setColor(lit ? color(255, 0.55f * alpha) : color(0, 0.55f * alpha));
-            stroke.setColor(color(255, 0.85f * alpha));
+            int base = role == 2 ? PRIMARY : role == 1 ? TOOL_FILL : color(0, 0.55f * alpha);
+            fill.setColor(lit ? color(255, 0.55f * alpha) : base);
+            stroke.setColor(selected ? SELECTION : color(255, 0.85f * alpha));
+            stroke.setStrokeWidth(selected ? line * 2 : line);
             ink.setColor(color(255, alpha));
             text.setColor(color(255, alpha));
             switch (kind) {
+                case TEXT:
+                    drawText(canvas, label, x, y, w, h);
+                    break;
                 case PILL:
                     rect.set(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
                     canvas.drawRoundRect(rect, h / 2, h / 2, fill);
                     canvas.drawRoundRect(rect, h / 2, h / 2, stroke);
-                    drawLabel(canvas, label, x, y);
+                    drawLabel(canvas, label, x, y, h * 0.46f, w * 0.86f);
                     break;
                 case DPAD:
                     drawDpad(canvas, x, y, w, h, dpad, line, alpha);
@@ -183,9 +230,9 @@ final class TouchGamepadView extends View {
                     canvas.drawCircle(x, y, w, fill);
                     canvas.drawCircle(x, y, w, stroke);
                     if (kind == TOGGLE) drawControllerGlyph(canvas, x, y, w, line, alpha);
-                    else if (label.equals("<")) drawViewGlyph(canvas, x, y, w, line, alpha);
-                    else if (label.equals(">")) drawMenuGlyph(canvas, x, y, w, line, alpha);
-                    else drawLabel(canvas, label, x, y);
+                    else if (role == 0 && label.equals("<")) drawViewGlyph(canvas, x, y, w, line, alpha);
+                    else if (role == 0 && label.equals(">")) drawMenuGlyph(canvas, x, y, w, line, alpha);
+                    else drawLabel(canvas, label, x, y, w * 0.64f, w * 1.8f);
                     break;
             }
         }
@@ -213,8 +260,28 @@ final class TouchGamepadView extends View {
         return (a << 24) | (white << 16) | (white << 8) | white;
     }
 
-    private void drawLabel(Canvas canvas, String label, float x, float y) {
+    // A label in a font proportional to its button, smaller if it would not fit.
+    private void fit(String label, float size, float width) {
+        text.setTextSize(size);
+        float needed = text.measureText(label);
+        if (needed > width && needed > 0) text.setTextSize(Math.max(6f, size * width / needed));
+    }
+
+    private void drawLabel(Canvas canvas, String label, float x, float y, float size, float width) {
         if (label.isEmpty()) return;
+        fit(label, size, width);
+        Paint.FontMetrics metrics = text.getFontMetrics();
+        canvas.drawText(label, x, y - (metrics.ascent + metrics.descent) / 2, text);
+    }
+
+    // The editor's help and size, on a dark band that keeps them legible.
+    private void drawText(Canvas canvas, String label, float x, float y, float width, float size) {
+        if (label.isEmpty()) return;
+        fit(label, size, width);
+        float measured = Math.min(width, text.measureText(label));
+        float pad = text.getTextSize() * 0.7f, height = text.getTextSize() * 1.6f;
+        rect.set(x - measured / 2 - pad, y - height / 2, x + measured / 2 + pad, y + height / 2);
+        canvas.drawRoundRect(rect, height / 2, height / 2, band);
         Paint.FontMetrics metrics = text.getFontMetrics();
         canvas.drawText(label, x, y - (metrics.ascent + metrics.descent) / 2, text);
     }

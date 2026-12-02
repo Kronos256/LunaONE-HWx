@@ -10,7 +10,10 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 
 final class TvUi {
@@ -57,6 +60,26 @@ final class TvUi {
         background.addState(new int[]{},
             shape(primary ? 0xfff0eaff : 0xe818142b, radius, primary ? 0 : thin, edge));
         view.setBackground(background);
+    }
+
+    // Left, top, right and bottom margins that keep a screen clear of the
+    // system bars shown and of a camera cut-out.
+    @SuppressWarnings("deprecation")
+    static int[] safeInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new int[]{safe.left, safe.top, safe.right, safe.bottom};
+        }
+        int[] safe = {insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+            insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom()};
+        DisplayCutout cutout = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
+        if (cutout != null) {
+            safe[0] = Math.max(safe[0], cutout.getSafeInsetLeft());
+            safe[1] = Math.max(safe[1], cutout.getSafeInsetTop());
+            safe[2] = Math.max(safe[2], cutout.getSafeInsetRight());
+            safe[3] = Math.max(safe[3], cutout.getSafeInsetBottom());
+        }
+        return safe;
     }
 
     static GradientDrawable shape(int color, int radius, int strokeWidth, int strokeColor) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 1.0 LANGUAGES C CXX)
+project(LunaONE VERSION 1.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_OBJCXX_EXTENSIONS OFF)
+# The file names that logs and assertions keep in the programs are relative
+# to the project, so the folders of the computer that built them never ship.
+if(NOT MSVC)
+    add_compile_options("-ffile-prefix-map=${CMAKE_SOURCE_DIR}=." "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build")
+endif()
 if(ANDROID)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
@@ -344,7 +349,7 @@ if(LUNACORE_BUILD_IPADOS_APP)
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "14"
+        MACOSX_BUNDLE_BUNDLE_VERSION "15"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

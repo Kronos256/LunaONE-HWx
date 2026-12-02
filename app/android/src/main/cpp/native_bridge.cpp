@@ -548,10 +548,14 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity
 {
     return RunArray(env, [&] {
         const auto family = lunanx::input::ControllerFamilyFromVendor(static_cast<unsigned>(vendor));
-        auto result = Strings(env, 3);
+        const bool touch = TouchScreen();
+        auto result = Strings(env, touch ? 4 : 3);
         Set(env, result, 0, lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)}));
         Set(env, result, 1, lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}));
         Set(env, result, 2, lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}));
+        if (touch)
+            Set(env, result, 3, lunanx::Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran "
+                                           "pour déplacer et redimensionner les touches"));
         return result;
     });
 }

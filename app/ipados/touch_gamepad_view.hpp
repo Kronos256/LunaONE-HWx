@@ -7,12 +7,18 @@
 
 #import <UIKit/UIKit.h>
 #include <functional>
+#include <string>
 
 @interface LunaTouchGamepadView : UIView
 // Called on the main thread whenever the buttons or sticks held change.
 - (void)setStateHandler:(std::function<void(const lunanx::input::GamepadState&)>)handler;
 // Called when the show/hide button changed the visibility.
 - (void)setToggleHandler:(std::function<void(bool visible)>)handler;
+// Called when Done closes the editor (show/hide held down), with the size,
+// opacity and layout to keep in the settings.
+- (void)setLayoutHandler:(std::function<void(int size, int opacity, const std::string& layout)>)handler;
+// The size setting (percent) and the layout chosen in the editor.
+- (void)setControlsSize:(int)percent layout:(const std::string&)layout;
 @property(nonatomic, readonly) BOOL controlsVisible;
 // Shows or hides the controls; the show/hide button stays. Hiding lets go of
 // every button and stick.

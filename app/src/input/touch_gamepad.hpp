@@ -2,13 +2,15 @@
 // The on-screen controller of the iPhone, iPad and Android phone and tablet
 // players, laid out as an Xbox controller: two sticks, a D-pad, A B X Y, the
 // shoulders and triggers, the stick buttons, View and Menu, plus a small
-// button that shows or hides it.
-// The layout and the fingers are handled here once; each player draws the
-// shapes it returns and forwards its touches.
+// button that shows or hides it. Held down, that button opens the editor,
+// where each control can be moved and resized.
+// The layout, the fingers and the editor are handled here once; each player
+// draws the shapes it returns and forwards its touches.
 #pragma once
 
 #include "input/luna_input_encoder.hpp"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -20,14 +22,20 @@ namespace lunanx::input
 // hand and the on-screen one. Each stick follows the source pushing it further.
 GamepadState MergeGamepads(const GamepadState& a, const GamepadState& b);
 
+// Sizes of the whole controller, in percent, as the settings offer them.
+inline constexpr std::array<int, 11> kTouchSizes {20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 140};
+// Its opacities, in percent: from barely visible to solid.
+inline constexpr std::array<int, 7> kTouchOpacities {5, 10, 20, 40, 60, 80, 100};
+
 struct TouchShape
 {
     // Circle: a round button, radius `w`. Pill: a shoulder or trigger, `w` by
     // `h`. DPad: a cross whose arms reach `w` from the centre and are `h`
     // wide. Stick: a base of radius `w` and a knob of radius `h` at `knob_x`,
     // `knob_y`. Toggle: the show/hide button, radius `w`, drawn as a small
-    // controller.
-    enum class Kind { Circle, Pill, DPad, Stick, Toggle } kind = Kind::Circle;
+    // controller. Text: the label alone, centred, at most `w` wide, in a font
+    // `h` high.
+    enum class Kind { Circle, Pill, DPad, Stick, Toggle, Text } kind = Kind::Circle;
     float x = 0, y = 0, w = 0, h = 0;
     // The text on the button. "<" and ">" are View and Menu, drawn as the
     // Xbox symbols: two overlapping squares and three lines.
@@ -36,51 +44,95 @@ struct TouchShape
     float knob_x = 0, knob_y = 0;
     // D-pad directions held: kDpadUp, kDpadDown, kDpadLeft, kDpadRight.
     std::uint16_t dpad = 0;
+    // Editor: the control being moved or resized is outlined.
+    bool selected = false;
+    // Editor: a part hidden in game, drawn faintly so that it can be shown again.
+    bool masked = false;
+    // Editor: its own buttons and text are drawn fully opaque, whatever the
+    // opacity setting; Primary (Done) stands out in colour.
+    enum class Role { Control, Tool, Primary } role = Role::Control;
 };
+
+// What a lifted finger did.
+enum class TouchEvent { None, Toggled, EditStarted, EditFinished };
 
 class TouchGamepad
 {
   public:
+    // How long show/hide is held to open the editor.
+    static constexpr double kHoldSeconds = 0.6;
+
     // The view size and its safe area, in the units of the touches. `max_unit`
     // caps the size of the controls (a hundredth of their band's height), so
-    // they stay thumb-sized on a tablet: about 4.2 points on iOS.
+    // they stay thumb-sized on a tablet: about 4.2 points on an iPhone, 3.3 on
+    // an iPad.
     void Layout(float width, float height, float safe_left, float safe_top, float safe_right, float safe_bottom,
                 float max_unit);
+    // The size setting, one of kTouchSizes. Above 100 %, the controls grow
+    // only as far as the screen leaves room.
+    void SetSize(int percent);
+    int Size() const { return size_; }
+    // The opacity setting, one of kTouchOpacities, which the players draw
+    // the controls with. The editor changes it too.
+    void SetOpacity(int percent);
+    int Opacity() const { return opacity_; }
+    // The places and sizes chosen in the editor, for the screen held upright
+    // and on its side, as SaveLayout wrote them. Unknown parts are skipped.
+    void LoadLayout(const std::string& text);
+    // Letters, digits and = , ; - only: no spaces. Empty without changes.
+    std::string SaveLayout() const;
+    bool Customized() const;
 
-    // A finger touches the screen. True when it landed on a control, which
-    // then follows it until it lifts: other touches go to the views below.
-    bool Begin(std::uint64_t finger, float x, float y);
+    // A finger touches the screen at `now` seconds (any clock, the same for
+    // every call). True when it landed on a control, which then follows it
+    // until it lifts: other touches go to the views below. In the editor,
+    // every touch is the editor's.
+    bool Begin(std::uint64_t finger, float x, float y, double now = 0);
     void Move(std::uint64_t finger, float x, float y);
-    // The finger lifts. True when it was a tap on the show/hide button, which
-    // has then changed Visible().
-    bool End(std::uint64_t finger);
+    // The finger lifts. A tap on show/hide toggles Visible(); held for
+    // kHoldSeconds, it opens the editor; Done closes the editor, after which
+    // Size(), Opacity() and SaveLayout() hold what to keep.
+    TouchEvent End(std::uint64_t finger, double now = 0);
+    // Called a moment after a finger landed, so that the editor opens while
+    // show/hide is still held. True when it opened.
+    bool Hold(double now);
     // The system took this finger: it lets go without pressing show/hide.
     void Drop(std::uint64_t finger);
     // Every finger lifts at once.
     void Cancel();
 
-    // Whether a point lies on a control, without touching it.
+    // Whether a point lies on a control, without touching it. Everywhere in
+    // the editor.
     bool Hits(float x, float y) const;
 
     bool Visible() const { return visible_; }
     // Hiding the controller lets go of everything it held.
     void SetVisible(bool visible);
 
+    bool Editing() const { return editing_; }
+    void StartEditing();
+
+    // Nothing is held while the editor is open.
     GamepadState State() const;
     // The shapes to draw, the show/hide button last. Only that button while
-    // the controller is hidden.
+    // the controller is hidden. In the editor: every control, then the
+    // editor's text and buttons.
     std::vector<TouchShape> Shapes() const;
     float Unit() const { return unit_; }
 
   private:
-    enum class Control { None, Button, Trigger, DPad, Face, Stick, Toggle };
+    enum class Control { None, Button, Trigger, DPad, Face, Stick, Toggle, Tool };
+    enum Tool { kSmaller = 1, kLarger, kFainter, kStronger, kHide, kReset, kDone };
     struct Item
     {
         Control control = Control::None;
         TouchShape shape;
+        // Button: its bit. Tool: what it does.
         std::uint16_t button = 0;
         // Trigger: 1 left, 2 right. Stick: 1 left, 2 right.
         int side = 0;
+        // The part of the controller it moves with in the editor, or -1.
+        int group = -1;
     };
     struct Finger
     {
@@ -91,8 +143,20 @@ class TouchGamepad
         float x = 0, y = 0;
         // Where the finger landed: the left stick's centre follows it.
         float origin_x = 0, origin_y = 0;
+        // When it landed, and whether it left show/hide since.
+        double since = 0;
+        bool strayed = false;
+    };
+    // Where a part of the controller sits, as a share of the safe area, and
+    // its size relative to the others.
+    struct Placement
+    {
+        int x = 5000, y = 5000; // ten-thousandths
+        int scale = 100;        // percent
     };
 
+    // Places every item from the stored size, places and editor state.
+    void Arrange();
     // The control a touch at (x, y) lands on, or items_.size().
     std::size_t Find(float x, float y) const;
     void Track(Finger& finger, float x, float y);
@@ -102,9 +166,53 @@ class TouchGamepad
     static void StickOutput(const Item& item, float& dx, float& dy);
     std::size_t NearestFace(float x, float y, std::size_t fallback) const;
 
+    // Editor.
+    bool Wide() const;
+    std::string Key(int group) const;
+    // A part's centre, now.
+    void Anchor(int group, float& x, float& y) const;
+    Placement PlacementOf(int group) const;
+    void Place(int group, float x, float y, int scale);
+    void Act(int tool);
+    void EditMove(std::uint64_t finger, float x, float y);
+
     std::vector<Item> items_;
     std::map<std::uint64_t, Finger> fingers_;
     float unit_ = 4;
     bool visible_ = true;
+
+    // The last Layout call.
+    float width_ = 0, height_ = 0, safe_left_ = 0, safe_top_ = 0, safe_right_ = 0, safe_bottom_ = 0, max_unit_ = 0;
+    bool laid_out_ = false;
+    int size_ = 100;
+    int opacity_ = 60;
+    // "w-dpad" (screen on its side) or "t-dpad" (upright) → placement.
+    std::map<std::string, Placement> custom_;
+    // Parts hidden in game, in both orientations, by their index.
+    std::array<bool, 11> hidden_ {};
+
+    bool editing_ = false;
+    int selected_ = -1;
+    // The finger moving the selected part, and a second one resizing it.
+    struct Drag
+    {
+        std::uint64_t finger = 0;
+        bool active = false;
+        float start_x = 0, start_y = 0, x = 0, y = 0, anchor_x = 0, anchor_y = 0;
+    } drag_;
+    struct Pinch
+    {
+        std::uint64_t finger = 0;
+        bool active = false;
+        float x = 0, y = 0, distance = 0;
+        int scale = 100;
+    } pinch_;
+    // Fingers on the editor's buttons → the button, and where they are.
+    struct ToolFinger
+    {
+        int tool = 0;
+        float x = 0, y = 0;
+    };
+    std::map<std::uint64_t, ToolFinger> tool_fingers_;
 };
 } // namespace lunanx::input

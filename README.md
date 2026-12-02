@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-7c4dff"></a>
-  <img alt="Version 1.0" src="https://img.shields.io/badge/version-1.0-aa88ff">
+  <img alt="Version 1.1" src="https://img.shields.io/badge/version-1.1-aa88ff">
   <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-5b3fd6">
 </p>
 
@@ -20,9 +20,24 @@
 
 ## Download
 
-Get **[LunaONE V1.0](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
+Get **[LunaONE V1.1](https://github.com/kazar-root/LunaONE/releases/latest)** for macOS, Windows, Linux, FreeBSD, Android and Google TV, and iPhone and iPad. The release page explains how to install each version.
 
-## New in V1.0: the virtual gamepad
+## New in V1.1: a virtual gamepad made to measure
+
+The virtual gamepad now adapts to the way you play, on iPhone, iPad and Android, and it arrives on Windows, Linux and FreeBSD touch screens.
+
+- **Your own layout.** During a game, hold the small gamepad button at the top of the screen to open the editor. There you can:
+  - drag any control (a stick, the D-pad, A B X Y, a trigger…) to move it;
+  - make it bigger or smaller with **−** and **+**, or by pinching it with two fingers;
+  - **hide** what you do not need, such as the right stick or the D-pad, to see more of the game;
+  - set the size of the whole gamepad, from 20 % to 140 %, and its opacity, from 5 % to 100 %, and see the result over the game at once.
+
+  Tap **Done** to keep your layout. Portrait and landscape each keep their own, and **Reset** brings the original one back.
+- **Smaller on tablets.** On iPad and Android tablets, the controls now stay thumb-sized instead of covering the screen. **Settings › Controller** sets the size of the gamepad and can restore the original layout.
+- **Windows, Linux and FreeBSD touch screens.** On a touch-screen PC, tablet or laptop, the same virtual gamepad appears over the game, with the same editor. A finger elsewhere on the picture acts as the mouse.
+- **More room on Android.** The phone's own buttons (Back, Home, recent apps) and the status bar now stay hidden in the library too. Swipe from the edge of the screen to bring them back for a moment.
+
+## The virtual gamepad (since V1.0)
 
 **Play on your phone or tablet without a Bluetooth controller.** On iPhone, iPad and Android, a virtual gamepad appears over the game, laid out like an Xbox controller:
 - two analog sticks;
@@ -34,7 +49,7 @@ Get **[LunaONE V1.0](https://github.com/kazar-root/LunaONE/releases/latest)** fo
 Several fingers work at once: walk with the left stick while you aim with the right one and fire with RT.
 
 - **Portrait or landscape.** The controls rearrange themselves so that no two buttons touch, whether you hold the phone upright or on its side.
-- **As discreet as you like.** A small button at the top shows or hides the gamepad during the game. Its opacity goes from 5 % to 100 % in **Settings › Controller**, where you can also turn it off entirely.
+- **As discreet as you like.** A small button at the top shows or hides the gamepad during the game. Its opacity goes from 5 % to 100 % in **Settings › Controller**, where you can also turn it off entirely. Hold that button to move, resize or hide each control (V1.1).
 - **Your controller first.** Connect a real controller and the virtual gamepad steps aside; it comes back when you disconnect it.
 
 <p align="center">
@@ -81,7 +96,7 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 
 ## Features
 
-- **A virtual gamepad on touch screens** (new in V1.0): play on iPhone, iPad and Android without a Bluetooth controller, in portrait or landscape, with adjustable opacity.
+- **A virtual gamepad on touch screens**: play on iPhone, iPad, Android and Windows, Linux or FreeBSD touch screens without a controller, in portrait or landscape. Since V1.1, move, resize or hide each control, and set the size and opacity of the whole gamepad.
 - **Sign in without typing a password.** Scan the QR code, confirm the code on Amazon's official page, and you're in. The sign-in screen fits every screen, from a phone held upright to a TV that crops the edges of the picture.
 - **The whole Luna catalog.** Top 10, Recently Played, All Games and search, with large cover art, ten games at a time with "Previous 10" and "Next 10" (or pull the row of covers past its end). Games that are not in your plan are clearly marked.
 - **Smooth streaming up to 1080p at 60 FPS**, with a quality profile for every connection:
@@ -99,7 +114,7 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 - **Handy shortcuts.** L3 + R3 + R1 leaves a game. L1 + L2 + R1 + R2 opens the on-screen keyboard for search. L3 + R3 shows the technical overlay.
 - **Keyboard and mouse in game** on macOS, Windows, Linux and FreeBSD, as on Luna's website: keys, clicks, wheel and mouse movements go to the game. Games that capture the mouse, such as first-person games, get a hidden mouse that never leaves the window. The arrow keys move too: each one also presses the key at its W, A, S or D place (Z, Q, S, D on a French keyboard), since many PC games move only with those. Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) or **Space + Esc** leaves the game, and Ctrl + Alt + Shift + Z (⌃⌥⇧Z) frees the mouse; a click in the picture captures it again. A connected controller takes priority: while one is plugged in, the game gets only the controller. The keyboard, mouse and TV remote also drive the library.
 - **Borderless full screen** on desktop (F11, Alt + Enter on Windows, Control + Command + F on Mac, or the title bar's maximize button, like the Mac's green button; in the library and on the launch screen, Esc returns to the window).
-- **Updates in one click.** In **Settings › About**, select the version or **Check for updates**. On macOS, Windows, Linux and FreeBSD, LunaONE downloads the new version from GitHub, checks its SHA-256, installs it and restarts. On Android and Google TV, since V1.0, it downloads the new version itself and opens the system installer, with no detour through GitHub (install V1.0 by hand once if you have 0.4 or 0.5). On iPhone and iPad, install the new IPA with AltStore or Sideloadly.
+- **Updates in one click.** In **Settings › About**, select the version or **Check for updates**. On macOS, Windows, Linux and FreeBSD, LunaONE downloads the new version from GitHub, checks its SHA-256, installs it and restarts. On Android and Google TV, since V1.0, it downloads the new version itself and opens the system installer, with no detour through GitHub (install V1.1 by hand once if you still have 0.4 or 0.5). On iPhone and iPad, install the new IPA with AltStore or Sideloadly.
 - **11 interface languages**: English, French, German, Spanish, Italian, Portuguese, Russian, Chinese, Polish, Dutch and Swedish.
 - **Private by design.** No LunaONE server and no telemetry (see [Privacy](#privacy)).
 
@@ -108,9 +123,9 @@ I hope LunaONE will please as many players as possible. Feedback, bug reports an
 | Platform | Interface | Video | Audio | Controllers |
 | --- | --- | --- | --- | --- |
 | macOS 13+ (Apple Silicon and Intel) | AppKit | VideoToolbox, Metal | Audio Queue | GameController |
-| Windows 10/11 (x64 and ARM64) | Direct2D, DirectWrite | Media Foundation | waveOut | SDL2 |
-| Linux | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2 |
-| FreeBSD 14.4+ and 15 (amd64 and ARM64) | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2 |
+| Windows 10/11 (x64 and ARM64) | Direct2D, DirectWrite | Media Foundation | waveOut | SDL2, virtual gamepad on touch screens |
+| Linux | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2, virtual gamepad on touch screens |
+| FreeBSD 14.4+ and 15 (amd64 and ARM64) | GTK 3, Cairo, Pango | FFmpeg | SDL2 | SDL2, virtual gamepad on touch screens |
 | iPhone and iPad (iOS / iPadOS 17+) | Core Graphics (shared library screen), UIKit | VideoToolbox | Audio Queue | GameController, virtual gamepad |
 | Android 8+ and Google TV | Android views | MediaCodec | AAudio | Android gamepads, virtual gamepad on touch screens |
 | Apple Watch (watchOS 10+) | SwiftUI | Mirrored from the iPhone | — | A, B, Digital Crown |
@@ -137,7 +152,7 @@ Install the LunaONE IPA with [AltStore](https://altstore.io) or [Sideloadly](htt
 
 ### Can I play on my phone without a controller?
 
-Yes. Since V1.0, LunaONE shows a virtual gamepad on iPhone, iPad and Android touch screens, in portrait and landscape. A small button at the top hides it, and **Settings › Controller** sets how transparent it is. A Bluetooth or USB controller still works and takes over as soon as it is connected.
+Yes. LunaONE shows a virtual gamepad on iPhone, iPad and Android touch screens, in portrait and landscape, and since V1.1 on Windows, Linux and FreeBSD touch screens too. A small button at the top hides it; hold it to move, resize or hide each control, and to set the size and opacity of the whole gamepad. **Settings › Controller** has the same size and opacity settings and can turn the gamepad off. A Bluetooth or USB controller still works and takes over as soon as it is connected.
 
 ### Can I use a keyboard and mouse?
 

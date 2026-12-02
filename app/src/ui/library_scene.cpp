@@ -1354,7 +1354,7 @@ void LibraryScene::SubmitSearch()
 // opens its values in the right pane. Left or Back returns one level.
 std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
 {
-    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchScreen());
+    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls());
     std::vector<SettingsCategory> categories;
     const auto section = [&](PlaybackSection which, const char* icon) {
         SettingsCategory category {Tr(PlaybackSectionTitle(which)), icon, {}};
@@ -1384,6 +1384,9 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
                       TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
                                {"Ctrl+Alt+Shift+Q / " + Tr("Espace + Échap"), "Ctrl+Alt+Shift+Z"})})
         controller.rows.push_back({std::move(note), {}, 3});
+    if (host_.TouchControls())
+        controller.rows.push_back({Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran pour "
+                                      "déplacer et redimensionner les touches"), {}, 3});
     categories.push_back(std::move(controller));
     categories.push_back(section(PlaybackSection::Advanced, "display"));
     if (saved_)
@@ -1436,7 +1439,7 @@ void LibraryScene::SettingsActivate(const SettingsEntry& entry, int row)
         ApplyChoice(entry.choice, entry.on ? 0 : 1);
         return;
     }
-    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchScreen());
+    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls());
     settings_editing_ = entry.choice;
     settings_value_ = static_cast<int>(choices.at(entry.choice).selected);
     settings_column_ = 2;
@@ -1508,7 +1511,7 @@ void LibraryScene::SettingsMove(Move move)
     }
     else
     {
-        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchScreen());
+        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls());
         const int count = settings_editing_ >= 0 ? static_cast<int>(choices.at(settings_editing_).labels.size()) : 0;
         if (move == Move::Up) settings_value_ = std::max(0, settings_value_ - 1);
         else if (move == Move::Down) settings_value_ = std::min(count - 1, settings_value_ + 1);
@@ -1571,7 +1574,7 @@ void LibraryScene::DrawSettings()
     const std::size_t pane_start = paints_.size();
     if (settings_editing_ >= 0)
     {
-        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchScreen());
+        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls());
         const auto& choice = choices.at(settings_editing_);
         Label(At(pane_x, pane_top + 8, pane_width, 44), "‹   " + choice.title, 22, kText, Font::Bold);
         Clickable(At(pane_x, pane_top + 8, pane_width, 44), [this](int) { SettingsMove(Move::Back); });
@@ -1684,7 +1687,7 @@ void LibraryScene::DrawSettings()
 void LibraryScene::ApplyChoice(std::size_t index, std::size_t value)
 {
     auto preferences = LoadPlaybackPreferences();
-    PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchScreen()).at(index).apply(preferences, value);
+    PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls()).at(index).apply(preferences, value);
     if (!SavePlaybackPreferences(preferences))
     {
         message_ = Tr("Impossible d’enregistrer les réglages vidéo.");

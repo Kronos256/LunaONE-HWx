@@ -16,11 +16,11 @@ ctest --preset linux
 ./build/linux/lunacore catalog --all
 ```
 
-The `LunaONE-V1.0-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
+The `LunaONE-V1.1-Linux-Alpine-arm64.tar.gz` archive targets Alpine 3.23 and uses musl. On Alpine, install `gtk+3.0 sdl2 ffmpeg-libs libcurl font-dejavu` before opening the app. Use the Linux preset to build against another distribution's libraries.
 
 ## FreeBSD
 
-The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V1.0-FreeBSD-amd64.tar.gz` and `LunaONE-V1.0-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
+The FreeBSD client uses GTK 3 for the catalog, the shared WebRTC engine, FFmpeg for H.264 video, and SDL2 for audio and controllers. The release offers `LunaONE-V1.1-FreeBSD-amd64.tar.gz` and `LunaONE-V1.1-FreeBSD-aarch64.tar.gz` for FreeBSD 14.4, 14.5, 15.0 and 15.1. You can validate the first Amazon sign-in by scanning the QR code with a phone. Browse the catalog and launch games from LunaONE in your FreeBSD graphical session.
 
 Install the build and runtime dependencies with `pkg` as root.
 
@@ -49,7 +49,7 @@ The current archives were cross-built from a FreeBSD 14.4 sysroot with clang and
 
 ## Windows
 
-Extract `LunaONE-V1.0-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V1.0-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
+Extract `LunaONE-V1.1-Windows-x64.zip` for an Intel or AMD PC, or `LunaONE-V1.1-Windows-arm64.zip` for a Windows ARM PC. Keep the files in the extracted folder together and double-click `LunaONE.exe`, the only program in the archive. The command-line client `LunaONE-cli.exe` comes from a source build.
 
 Choose the country for your Amazon account, create a code and scan the QR to open the Amazon confirmation page. Return to LunaONE after confirming. The window loads the catalog, searches Luna by title and can explore linked collections for more titles. Use **Se déconnecter** to remove the saved account from the PC.
 
@@ -203,6 +203,31 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 
 - **Arrow keys.** Each one also presses the key at its W, A, S or D place on the keyboard in use: Z, Q, S, D on a French keyboard. The arrow itself is sent too, for games that use it. A key held both ways stays down until both are released. The places are read from the layout when the game starts: UCKeyTranslate on macOS, MapVirtualKeyEx and ToUnicodeEx on Windows, and the GDK keymap on Linux and FreeBSD.
 - **Space + Esc**, in either order, leaves the game, as Ctrl + Alt + Shift + Q (⌃⌥⇧Q on Mac) does. It works even while a controller has priority.
+
+## Virtual gamepad on touch screens (V1.1)
+
+On a Windows PC with a touch screen (`SM_MAXIMUMTOUCHES` above 0), and on Linux and FreeBSD when the GTK seat has a touch screen, the settings offer the virtual gamepad of the iPhone and Android. It appears over the game once the picture shows:
+- the same layout, editor (hold the show/hide button), sizes, opacities and saved layout;
+- a unit of 3 device-independent pixels, so the controls stay thumb-sized on a large screen;
+- a connected controller hides it, and it comes back when the controller goes.
+
+A finger on the gamepad plays. A finger elsewhere on the picture acts as the mouse: Windows turns it into mouse input itself, and on Linux and FreeBSD the first such finger presses, drags and releases the left button.
+
+How it is built:
+- `app/desktop/touch_pad.hpp` draws it once for both systems, through Direct2D and DirectWrite on Windows (into an off-screen buffer, then shown with the picture in one go) and through Cairo and Pango on Linux and FreeBSD.
+- Windows reads the fingers from `WM_POINTER` messages, and GTK from its touch events.
+
+## LunaONE validation on 2026-12-02 (V1.1)
+
+| Check | Result |
+| --- | --- |
+| Editor and sizes on iPhone | The user tested on an iPhone 13 and approved: the editor (opened by holding show/hide), moving and resizing, the opacity row, hiding parts, and sizes down to 20 %. |
+| Shared controller | `touch_gamepad` checks the sizes (20 % to 140 %, larger only where there is room), the editor (moving, two-finger resizing, − and +, opacity, Reset, Done), hidden parts (absent in game, faint in the editor, kept in both orientations), the saved layout read back, and that the editor's buttons never cover a control on a phone either way round or on a tablet. `preferences_storage` reads V1.0 settings files and keeps the new values. |
+| macOS | The universal V1.1 app passed all 16 CTest suites. |
+| Linux | The Alpine ARM64 V1.1 build passed all 16 CTest suites. The touch screen code was compiled, but not tried on a touch screen. |
+| Windows | LLVM-MinGW built the x64 and ARM64 apps with no new system DLL. The touch screen code was compiled, but not tried on a touch screen. |
+| FreeBSD | The amd64 and aarch64 archives were built from the FreeBSD 14.4 sysroot (libc++ 19.1.7). |
+| Android | The V1.1 APK has version code 16 and the certificate of the earlier versions, so V1.0 updates to it from the app. |
 
 ## LunaONE validation on 2026-12-01 (V1.0)
 

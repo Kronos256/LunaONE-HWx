@@ -249,6 +249,9 @@ class Desktop final : public lunanx::ui::SceneHost
     }
 
     bool Fullscreen() override { return fullscreen_; }
+    // A touch screen: the settings offer the on-screen controller, which the
+    // player shows over the game.
+    bool TouchControls() override { return lunaone::linux_desktop::HasTouchScreen(); }
 
     void SetFullscreen(bool fullscreen) override
     {

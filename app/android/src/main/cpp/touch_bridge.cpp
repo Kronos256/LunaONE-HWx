@@ -12,10 +12,10 @@
 #include <jni.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -33,17 +33,6 @@ int left_peak = 0, right_peak = 0;
 int Percent(std::int16_t x, std::int16_t y)
 {
     return static_cast<int>(std::lround(std::min(1.0, std::hypot(x, y) / 32767.0) * 100));
-}
-
-// The labels by number, in the order of TouchGamepadView.LABELS.
-constexpr std::array<const char*, 14> kLabels = {"", "LT", "LB", "RT", "RB", "LS", "RS", "K", "<", ">", "A", "B", "X", "Y"};
-
-float LabelNumber(const std::string& label)
-{
-    for (std::size_t i = 0; i < kLabels.size(); ++i)
-        if (label == kLabels[i])
-            return static_cast<float>(i);
-    return 0;
 }
 
 // Sends both controllers together. Called with pad_mutex held.
@@ -85,11 +74,13 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nat
     SendLocked();
 }
 
-// action: 0 a finger touches, 1 it moves, 2 it lifts, 3 the system took it.
-// Returns 1 when the finger landed on a control, 2 when show/hide was
-// pressed, 4 when a button became held (for the tap under the thumb).
+// action: 0 a finger touches, 1 it moves, 2 it lifts, 3 the system took it;
+// `time` in seconds. Returns 1 when the finger landed on a control (or the
+// editor is open), 2 when show/hide was pressed, 4 when a button became held
+// (for the tap under the thumb), 8 when the editor opened, 16 when Done
+// closed it, after its size, opacity and layout were saved in the settings.
 extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nativeTouch(
-    JNIEnv*, jclass, jint action, jint finger, jfloat x, jfloat y)
+    JNIEnv*, jclass, jint action, jint finger, jfloat x, jfloat y, jdouble time)
 {
     std::lock_guard lock(pad_mutex);
     const auto before = touch_pad.State();
@@ -98,14 +89,30 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nat
     switch (action)
     {
     case 0:
-        result |= touch_pad.Begin(id, x, y) ? 1 : 0;
+        result |= touch_pad.Begin(id, x, y, time) ? 1 : 0;
         break;
     case 1:
         touch_pad.Move(id, x, y);
         break;
     case 2:
         touch_pad.Move(id, x, y);
-        result |= touch_pad.End(id) ? 2 : 0;
+        switch (touch_pad.End(id, time))
+        {
+        case lunanx::input::TouchEvent::Toggled: result |= 2; break;
+        case lunanx::input::TouchEvent::EditStarted: result |= 8; break;
+        case lunanx::input::TouchEvent::EditFinished:
+        {
+            result |= 16;
+            auto settings = lunanx::LoadPlaybackPreferences();
+            settings.touch_size = touch_pad.Size();
+            settings.touch_opacity = touch_pad.Opacity();
+            settings.touch_layout = touch_pad.SaveLayout();
+            if (!lunanx::SavePlaybackPreferences(settings))
+                lunanx::LogRuntimeEvent("android", "touch_layout_not_saved", "");
+            break;
+        }
+        case lunanx::input::TouchEvent::None: break;
+        }
         break;
     default:
         touch_pad.Drop(id);
@@ -120,6 +127,36 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nat
     if (touch != before)
         SendLocked();
     return result;
+}
+
+// Show/hide held down opens the editor without waiting for the finger to lift.
+extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_TouchGamepadView_nativeHold(JNIEnv*, jclass, jdouble time)
+{
+    std::lock_guard lock(pad_mutex);
+    if (!touch_pad.Hold(time))
+        return JNI_FALSE;
+    touch = touch_pad.State();
+    SendLocked();
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_TouchGamepadView_nativeEditing(JNIEnv*, jclass)
+{
+    std::lock_guard lock(pad_mutex);
+    return touch_pad.Editing() ? JNI_TRUE : JNI_FALSE;
+}
+
+// The size and layout kept in the settings, for the game about to start.
+extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nativeConfigure(JNIEnv*, jclass)
+{
+    const auto settings = lunanx::LoadPlaybackPreferences();
+    std::lock_guard lock(pad_mutex);
+    // A fresh controller: an editor left open when the last game ended closes
+    // without keeping its changes.
+    touch_pad = TouchGamepad {};
+    touch_pad.SetSize(settings.touch_size);
+    touch_pad.SetOpacity(settings.touch_opacity);
+    touch_pad.LoadLayout(settings.touch_layout);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nativeReset(JNIEnv*, jclass)
@@ -149,13 +186,27 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nat
     SendLocked();
 }
 
+// The opacity in percent, which the editor can change.
+extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nativeSetOpacity(JNIEnv*, jclass, jint percent)
+{
+    std::lock_guard lock(pad_mutex);
+    touch_pad.SetOpacity(percent);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nativeOpacity(JNIEnv*, jclass)
+{
+    std::lock_guard lock(pad_mutex);
+    return touch_pad.Opacity();
+}
+
 extern "C" JNIEXPORT jfloat JNICALL Java_app_lunacore_android_TouchGamepadView_nativeUnit(JNIEnv*, jclass)
 {
     std::lock_guard lock(pad_mutex);
     return touch_pad.Unit();
 }
 
-// Per shape: kind, x, y, w, h, pressed, knob x, knob y, D-pad bits, label number.
+// Per shape: kind, x, y, w, h, pressed, knob x, knob y, D-pad bits,
+// selected, role (0 control, 1 editor button or text, 2 Done), hidden in game.
 extern "C" JNIEXPORT jfloatArray JNICALL Java_app_lunacore_android_TouchGamepadView_nativeShapes(JNIEnv* env, jclass)
 {
     std::vector<float> values;
@@ -164,11 +215,33 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_app_lunacore_android_TouchGamepadV
         for (const auto& shape : touch_pad.Shapes())
             values.insert(values.end(), {static_cast<float>(shape.kind), shape.x, shape.y, shape.w, shape.h,
                                          shape.pressed ? 1.0f : 0.0f, shape.knob_x, shape.knob_y,
-                                         static_cast<float>(shape.dpad), LabelNumber(shape.label)});
+                                         static_cast<float>(shape.dpad), shape.selected ? 1.0f : 0.0f,
+                                         static_cast<float>(shape.role), shape.masked ? 1.0f : 0.0f});
     }
     auto array = env->NewFloatArray(static_cast<jsize>(values.size()));
     if (array && !values.empty())
         env->SetFloatArrayRegion(array, 0, static_cast<jsize>(values.size()), values.data());
+    return array;
+}
+
+// The text of each shape, in the order of nativeShapes.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_TouchGamepadView_nativeLabels(JNIEnv* env, jclass)
+{
+    std::vector<std::string> labels;
+    {
+        std::lock_guard lock(pad_mutex);
+        for (const auto& shape : touch_pad.Shapes())
+            labels.push_back(shape.label);
+    }
+    auto array = env->NewObjectArray(static_cast<jsize>(labels.size()), env->FindClass("java/lang/String"), nullptr);
+    if (!array)
+        return nullptr;
+    for (std::size_t i = 0; i < labels.size(); ++i)
+    {
+        auto text = env->NewStringUTF(labels[i].c_str());
+        env->SetObjectArrayElement(array, static_cast<jsize>(i), text);
+        env->DeleteLocalRef(text);
+    }
     return array;
 }
 

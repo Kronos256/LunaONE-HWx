@@ -46,6 +46,21 @@ int main()
     loaded.touch_opacity = 35;
     assert(!SavePlaybackPreferences(loaded));
     loaded.touch_opacity = 100;
+    // Its size and the layout chosen in its editor.
+    loaded.touch_size = 70;
+    loaded.touch_layout = "w-dpad=2100,4500,120;t-abxy=8000,9000,80";
+    assert(SavePlaybackPreferences(loaded));
+    assert(LoadPlaybackPreferences().touch_size == 70 &&
+           LoadPlaybackPreferences().touch_layout == "w-dpad=2100,4500,120;t-abxy=8000,9000,80");
+    loaded.touch_size = 75;
+    assert(!SavePlaybackPreferences(loaded));
+    loaded.touch_size = 70;
+    loaded.touch_layout = "w-dpad=1 2";
+    assert(!SavePlaybackPreferences(loaded));
+    loaded.touch_layout.clear();
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().touch_layout.empty() &&
+           LoadPlaybackPreferences().touch_size == 70);
+    loaded.touch_size = 100;
     loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.
@@ -98,6 +113,13 @@ int main()
     loaded = LoadPlaybackPreferences();
     assert(loaded.swap_ab && loaded.swap_xy && !loaded.invert_left_y && loaded.virtual_keyboard);
     // Files written before the on-screen controller show it, at 60 %.
-    assert(loaded.touch_controls && loaded.touch_opacity == 60);
+    assert(loaded.touch_controls && loaded.touch_opacity == 60 && loaded.touch_size == 100 && loaded.touch_layout.empty());
+    // Files of V1.0 end with the opacity: the usual size and layout.
+    {
+        std::ofstream file(directory / "playback_preferences.txt");
+        file << "720 10 1\n30 100 40 1 1 0 0 Auto - - 0 1 0 0 0 0 1 0 0 1 1 40\n";
+    }
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.touch_controls && loaded.touch_opacity == 40 && loaded.touch_size == 100 && loaded.touch_layout.empty());
     std::filesystem::remove_all(directory);
 }
