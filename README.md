@@ -102,9 +102,22 @@ On a phone, a tablet or a touch-screen PC, a virtual gamepad appears over the ga
 - **Customize it:** hold that button for a moment to open the editor. Drag a control to move it, pinch it or use **−** / **+** to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). The whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %) are set there too. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
 - **Settings › Controller** sets its size and opacity, or turns it off. A real controller takes over as soon as it is connected.
 
+## Streaming resolution and FPS settings
+
+I've added support for 60 FPS and the option to select 2K (1440p) and 4K (2160p) in anticipation of future developments on Amazon Luna's side, when these options become officially available.
+
+Depending on your Luna subscription and the time of day you play, 60 FPS may work perfectly fine. However, if you want the most stable experience under all conditions and want to avoid frame skipping issues, switch to 30 FPS.
+
+**Recommendation:**
+- **30 FPS:** recommended for maximum stability and compatibility.
+- **60 FPS:** available for users who want smoother gameplay. Performance may vary depending on your subscription and playing conditions.
+- **1440p (2K) and 2160p (4K):** available as resolution options, anticipating future Amazon Luna support.
+
+If you experience frame skipping, switching to 30 FPS is the recommended workaround. Change it in **Settings › Advanced settings › Frame rate** (and **Resolution**).
+
 ## Features
 
-- **Up to 1080p at 60 FPS**, with quality profiles from *Low* (weak Wi-Fi) to *Ultra* (wired), or fully automatic.
+- **1080p at 60 FPS**, or 30 FPS for maximum stability, with quality profiles from *Low* (weak Wi-Fi) to *Ultra* (wired), or fully automatic. 1440p (2K) and 2160p (4K) can already be selected for when Luna offers them (see [Streaming resolution and FPS settings](#streaming-resolution-and-fps-settings)).
 - **The whole Luna catalog**: Top 10, Continue playing, All games and search. Games outside your plan are clearly marked.
 - **Sign-in without a password**: scan the QR code and confirm on Amazon's own page.
 - **Your controller's button names**, with swap A/B, swap X/Y and invert Y.
