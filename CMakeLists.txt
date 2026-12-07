@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LunaONE VERSION 1.2 LANGUAGES C CXX)
+project(LunaONE VERSION 1.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -155,6 +155,7 @@ add_library(lunaone_core STATIC
     app/src/ui/library_scene.cpp
     app/src/ui/library_sections.cpp
     app/src/ui/virtual_keyboard.cpp
+    app/src/ui/game_keyboard.cpp
     third_party/qrcodegen/qrcodegen.c
     app/src/webrtc/shared.cpp)
 add_library(LunaONE::Core ALIAS lunaone_core)
@@ -252,7 +253,8 @@ if(LUNACORE_BUILD_ANDROID_APP)
     add_library(lunaone_android SHARED
         app/android/src/main/cpp/native_bridge.cpp
         app/android/src/main/cpp/player.cpp
-        app/android/src/main/cpp/touch_bridge.cpp)
+        app/android/src/main/cpp/touch_bridge.cpp
+        app/android/src/main/cpp/game_keyboard_bridge.cpp)
     target_link_libraries(lunaone_android PRIVATE LunaONE::Stream opus android mediandk aaudio)
 endif()
 
@@ -299,12 +301,13 @@ if(LUNACORE_BUILD_MACOS_PLAYER OR LUNACORE_BUILD_IPADOS_APP)
         app/apple/playback_support.mm
         app/apple/video_decoder.mm
         app/apple/metal_video_renderer.mm
+        app/apple/game_keyboard_view.mm
         app/apple/audio_output.cpp)
     set_property(SOURCE app/apple/playback_support.mm app/apple/video_decoder.mm app/apple/metal_video_renderer.mm
-        APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
+        app/apple/game_keyboard_view.mm APPEND PROPERTY COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(lunaone_apple_media PUBLIC lunaone_stream opus)
     target_include_directories(lunaone_apple_media PUBLIC app/apple)
-    foreach(framework IN ITEMS AVFoundation AudioToolbox CoreMedia CoreVideo GameController Metal Network QuartzCore VideoToolbox)
+    foreach(framework IN ITEMS AVFoundation AudioToolbox CoreMedia CoreText CoreVideo GameController Metal Network QuartzCore VideoToolbox)
         find_library(LUNACORE_${framework} ${framework} REQUIRED)
         target_link_libraries(lunaone_apple_media PUBLIC "${LUNACORE_${framework}}")
     endforeach()
@@ -373,7 +376,7 @@ if(LUNACORE_BUILD_IPADOS_APP)
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/ipados/Info.plist.in"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${LUNACORE_IPADOS_BUNDLE_ID}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "16"
+        MACOSX_BUNDLE_BUNDLE_VERSION "17"
         XCODE_GENERATE_SCHEME ON
         XCODE_SCHEME_LAUNCH_CONFIGURATION RelWithDebInfo
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"

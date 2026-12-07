@@ -158,6 +158,28 @@ int main()
             return choice.title == Tr("Manette tactile");
         });
         assert(shown != touch_rows.end() && shown->selected == 1);
+        // Its « ABC » button can be hidden on its own.
+        const auto button = std::ranges::find_if(touch_rows, [](const auto& choice) {
+            return choice.title == Tr("Bouton du clavier virtuel");
+        });
+        assert(button != touch_rows.end() && button->selected == 1 && button->section == PlaybackSection::Controller);
+        auto hidden = rows_settings;
+        button->apply(hidden, 0);
+        assert(!hidden.keyboard_button && hidden.virtual_keyboard == rows_settings.virtual_keyboard);
+        assert(std::ranges::none_of(PlaybackChoices(rows_settings), [](const auto& choice) {
+            return choice.title == Tr("Bouton du clavier virtuel");
+        }));
+        // The opacities of show/hide and « ABC », from 0 %.
+        for (const char* title : {"Opacité du bouton Manette", "Opacité du bouton Clavier"})
+        {
+            const auto row = std::ranges::find_if(touch_rows, [&](const auto& choice) { return choice.title == Tr(title); });
+            assert(row != touch_rows.end() && row->labels.size() == 8 && row->labels.front() == "0 %" &&
+                   row->labels[row->selected] == "60 %");
+            auto faded = rows_settings;
+            row->apply(faded, 0);
+            assert(std::string(title).ends_with("Manette") ? faded.touch_toggle_opacity == 0 && faded.keyboard_button_opacity == 60
+                                                           : faded.keyboard_button_opacity == 0 && faded.touch_toggle_opacity == 60);
+        }
         const auto size = std::ranges::find_if(touch_rows, [](const auto& choice) {
             return choice.title == Tr("Taille de la manette tactile");
         });

@@ -18,6 +18,10 @@ inline constexpr std::array PlaybackFrameRates{30, 60};
 inline constexpr auto TouchOpacities = input::kTouchOpacities;
 // Size of the on-screen controller, in percent.
 inline constexpr auto TouchSizes = input::kTouchSizes;
+// Opacity of its show/hide and « ABC » buttons, in percent, from 0.
+inline constexpr auto TouchButtonOpacities = input::kTouchButtonOpacities;
+// Size of the interface's text, in percent: larger on a small screen.
+inline constexpr std::array TextSizes{80, 90, 100, 110, 120, 130};
 
 enum class PlaybackDecoder { Automatic, Hardware, Software };
 // Spatial picture filter of LunaNX and NxNow: smooths low-contrast compression
@@ -70,6 +74,15 @@ struct PlaybackPreferences
     bool keyboard_as_controller = true;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
+    // The « ABC » button of the on-screen controller, which opens that
+    // keyboard. Hidden, L1 + L2 + R1 + R2 still opens and closes it.
+    bool keyboard_button = true;
+    // Opacities of the show/hide button of the on-screen controller and of
+    // « ABC ». At 0 % they are out of sight but still answer a finger.
+    int touch_toggle_opacity = 60;
+    int keyboard_button_opacity = 60;
+    // The text of the library and settings, in percent of its usual size.
+    int text_size = 100;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
@@ -128,16 +141,19 @@ struct PlaybackChoice
     std::vector<std::string> labels;
     std::size_t selected;
     std::function<void(PlaybackPreferences&, std::size_t)> apply;
+    // The sub-heading it sits under in its section (translated), or empty.
+    std::string group = {};
 };
 
 bool ValidPlaybackPreferences(const PlaybackPreferences& settings);
 PlaybackPreferences LoadPlaybackPreferences();
 bool SavePlaybackPreferences(const PlaybackPreferences& settings);
 input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
-// The decoder, picture filter, full-screen and on-screen controller rows are
-// listed only by the players that honour them.
+// The decoder, picture filter, full-screen, on-screen controller and text
+// size rows are listed only by the players that honour them.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
                                             bool filter_choice = false, bool fullscreen_choice = false,
-                                            bool touch_choice = false, bool keyboard_choice = true);
+                                            bool touch_choice = false, bool keyboard_choice = true,
+                                            bool text_size_choice = false);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

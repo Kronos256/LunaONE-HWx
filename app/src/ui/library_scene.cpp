@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <set>
 
@@ -150,7 +151,10 @@ std::vector<std::vector<Point>> IconStrokes(const std::string& name)
     return strokes;
 }
 
-LibraryScene::LibraryScene(SceneHost& host) : host_(host) {}
+LibraryScene::LibraryScene(SceneHost& host) : host_(host)
+{
+    text_scale_ = static_cast<float>(LoadPlaybackPreferences().text_size) / 100;
+}
 
 LibraryScene::~LibraryScene()
 {
@@ -211,7 +215,7 @@ void LibraryScene::Label(Box box, const std::string& text, float size, std::uint
     paint.box = box;
     paint.text = text;
     paint.color = color;
-    paint.size = size * scale_;
+    paint.size = size * scale_ * text_scale_;
     paint.font = font;
     paint.align = align;
     paint.wrap = wrap;
@@ -246,7 +250,22 @@ void LibraryScene::Clickable(Box box, std::function<void(int)> action) { hits_.p
 
 float LibraryScene::Width(const std::string& text, float size, Font font)
 {
-    return host_.TextWidth(text, size * scale_, font) / scale_;
+    return host_.TextWidth(text, size * scale_ * text_scale_, font) / scale_;
+}
+
+float LibraryScene::TextHeight(const std::string& text, float size, Font font, float width)
+{
+    return host_.TextHeight(text, size * scale_ * text_scale_, font, width * scale_) / scale_;
+}
+
+void LibraryScene::Scrollbar(float x, float top, float height, float before, float shown, float after)
+{
+    if (before <= 0.5f && after <= 0.5f) return;
+    const float total = before + shown + after;
+    const float thumb = std::clamp(height * shown / total, 36.f, height);
+    const float at = top + (height - thumb) * before / std::max(1.f, before + after);
+    Rect(At(x, top, 6, height), 0x24ffffff, 3);
+    Rect(At(x, at, 6, thumb), kViolet, 3);
 }
 
 
@@ -447,7 +466,10 @@ void LibraryScene::DrawNavigation(const std::string& icon, const std::string& te
     Rect(disc, focused ? 0xff3a2c66 : kShell, diameter / 2, marked ? 2 : 1, marked ? kViolet : kRing);
     Icon(At(x + (w - diameter) / 2 + diameter / 4, y + diameter / 4, diameter / 2, diameter / 2), icon, kText);
     if (!avatar.empty()) Image(disc, avatar, diameter / 2);
-    Label(At(x, y + diameter + 3, w, 21), text, 14, marked ? kViolet : kText, Font::Bold, Align::Center);
+    // Whatever the text size, the label keeps clear of its neighbours.
+    float size = 14;
+    if (const float wide = Width(text, size, Font::Bold); wide > w - 14) size *= (w - 14) / wide;
+    Label(At(x, y + diameter + 3, w, 21), text, size, marked ? kViolet : kText, Font::Bold, Align::Center);
     Clickable(At(x, y, w, diameter + 25), [this, index, action](int) {
         if (busy_) return;
         zone_ = kTop;
@@ -671,7 +693,7 @@ void LibraryScene::DrawPanel()
         {
         case 1: return 40;
         case 2: return 34;
-        case 3: return host_.TextHeight(row.title, 16 * scale_, Font::Regular, inner * scale_) / scale_ + 14;
+        case 3: return TextHeight(row.title, 16, Font::Regular, inner) + 14;
         case 4: return 0;
         default: return 48;
         }
@@ -1349,19 +1371,38 @@ void LibraryScene::SubmitSearch()
     Search(std::move(query));
 }
 
+std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
+{
+    return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
+                           true);
+}
+
 // The settings screen, as on the Mac: categories on the left, the rows of the
 // chosen one on the right. A no/yes or off/on choice is a switch; another
 // opens its values in the right pane. Left or Back returns one level.
 std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
 {
-    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame());
+    const auto choices = SettingsChoices(LoadPlaybackPreferences());
     std::vector<SettingsCategory> categories;
-    const auto section = [&](PlaybackSection which, const char* icon) {
+    // A section's rows under their sub-headings; `notes` adds lines at the
+    // end of a sub-section, by its heading.
+    const auto section = [&](PlaybackSection which, const char* icon,
+                             std::map<std::string, std::vector<std::string>> notes = {}) {
         SettingsCategory category {Tr(PlaybackSectionTitle(which)), icon, {}};
+        std::string group;
+        const auto close_group = [&] {
+            for (auto& note : notes[group]) category.rows.push_back({std::move(note), {}, 3});
+        };
         for (std::size_t i = 0; i < choices.size(); ++i)
         {
             const auto& choice = choices[i];
             if (choice.section != which) continue;
+            if (choice.group != group)
+            {
+                close_group();
+                group = choice.group;
+                if (!group.empty()) category.rows.push_back({group, {}, 4});
+            }
             SettingsEntry entry;
             entry.title = choice.title;
             entry.value = choice.labels.at(choice.selected);
@@ -1373,23 +1414,29 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
             entry.on = choice.selected == 1;
             category.rows.push_back(std::move(entry));
         }
+        close_group();
         return category;
     };
     categories.push_back(section(PlaybackSection::General, "settings"));
-    auto controller = section(PlaybackSection::Controller, "gamepad");
-    // The shortcuts, named for the controller in hand.
+    // Under their sub-sections: how the keyboard plays, and the touch
+    // controller's editor.
+    std::map<std::string, std::vector<std::string>> controller_notes;
+    if (host_.KeyboardInGame())
+        for (const char* note : {"Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue", "A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT"})
+            controller_notes[Tr("Clavier et souris")].push_back(Tr(note));
+    if (host_.TouchControls())
+        controller_notes[Tr("Manette tactile")].push_back(
+            Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran pour "
+               "déplacer et redimensionner les touches"));
+    auto controller = section(PlaybackSection::Controller, "gamepad", std::move(controller_notes));
+    // The shortcuts, named for the controller in hand, under their own heading.
+    controller.rows.push_back({Tr("Raccourcis"), {}, 4});
     for (auto note : {TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)}),
-                      TrFormat("Clavier virtuel : {}", {input::KeyboardChordName(family_)}),
+                      TrFormat("Clavier virtuel, menus et jeux : {}", {input::KeyboardChordName(family_)}),
                       TrFormat("Infos techniques en jeu : {}", {input::OverlayChordName(family_)}),
                       TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
                                {"Ctrl+Alt+Shift+Q / " + Tr("Espace + Échap"), "Ctrl+Alt+Shift+Z"})})
         controller.rows.push_back({std::move(note), {}, 3});
-    if (host_.KeyboardInGame())
-        for (const char* note : {"Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue", "A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT"})
-            controller.rows.push_back({Tr(note), {}, 3});
-    if (host_.TouchControls())
-        controller.rows.push_back({Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran pour "
-                                      "déplacer et redimensionner les touches"), {}, 3});
     categories.push_back(std::move(controller));
     categories.push_back(section(PlaybackSection::Advanced, "display"));
     if (saved_)
@@ -1442,7 +1489,7 @@ void LibraryScene::SettingsActivate(const SettingsEntry& entry, int row)
         ApplyChoice(entry.choice, entry.on ? 0 : 1);
         return;
     }
-    const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame());
+    const auto choices = SettingsChoices(LoadPlaybackPreferences());
     settings_editing_ = entry.choice;
     settings_value_ = static_cast<int>(choices.at(entry.choice).selected);
     settings_column_ = 2;
@@ -1457,7 +1504,7 @@ void LibraryScene::SettingsMove(Move move)
     const auto& category = categories[settings_category_];
     std::vector<int> targets;
     for (std::size_t i = 0; i < category.rows.size(); ++i)
-        if (category.rows[i].kind != 3) targets.push_back(static_cast<int>(i));
+        if (category.rows[i].kind != 3 && category.rows[i].kind != 4) targets.push_back(static_cast<int>(i));
     const auto change_category = [&](int index) {
         index = std::clamp(index, 0, static_cast<int>(categories.size()) - 1);
         if (index == settings_category_) return;
@@ -1514,7 +1561,7 @@ void LibraryScene::SettingsMove(Move move)
     }
     else
     {
-        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame());
+        const auto choices = SettingsChoices(LoadPlaybackPreferences());
         const int count = settings_editing_ >= 0 ? static_cast<int>(choices.at(settings_editing_).labels.size()) : 0;
         if (move == Move::Up) settings_value_ = std::max(0, settings_value_ - 1);
         else if (move == Move::Down) settings_value_ = std::min(count - 1, settings_value_ + 1);
@@ -1577,7 +1624,7 @@ void LibraryScene::DrawSettings()
     const std::size_t pane_start = paints_.size();
     if (settings_editing_ >= 0)
     {
-        const auto choices = PlaybackChoices(LoadPlaybackPreferences(), false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame());
+        const auto choices = SettingsChoices(LoadPlaybackPreferences());
         const auto& choice = choices.at(settings_editing_);
         Label(At(pane_x, pane_top + 8, pane_width, 44), "‹   " + choice.title, 22, kText, Font::Bold);
         Clickable(At(pane_x, pane_top + 8, pane_width, 44), [this](int) { SettingsMove(Move::Back); });
@@ -1605,25 +1652,37 @@ void LibraryScene::DrawSettings()
                 ApplyChoice(index, v);
             });
         }
-        if (first > 0) Label(At(pane_x + pane_width - 24, pane_top + 20, 20, 20), "▲", 12, kSecondary);
-        if (first + visible < count)
-            Label(At(pane_x + pane_width / 2 - 10, pane_top + pane_height - 22, 20, 20), "▼", 12, kSecondary);
+        // In the margin, clear of the values.
+        Scrollbar(pane_x + pane_width + 22, pane_top + 64, visible * 62.f - 8, static_cast<float>(first),
+                  static_cast<float>(std::min(count, first + visible) - first),
+                  static_cast<float>(std::max(0, count - first - visible)));
     }
     else
     {
         Label(At(pane_x, pane_top + 8, pane_width, 44), category.title, 22, kText, Font::Bold);
-        const auto height = [](const SettingsEntry& entry) { return entry.kind == 3 ? 40.f : 62.f; };
+        // Notes wrap onto as many lines as their text needs.
+        const auto height = [&](const SettingsEntry& entry) {
+            if (entry.kind == 3) return std::max(40.f, TextHeight(entry.title, 15, Font::Regular, pane_width - 40) + 16);
+            return entry.kind == 4 ? 44.f : 62.f;
+        };
         const int rows = static_cast<int>(category.rows.size());
-        // Keep the focused row inside the pane.
+        // Keep the focused row inside the pane; on the last row that can be
+        // focused, the notes after it come into view too.
         if (settings_column_ == 1 && settings_row_ < rows)
         {
             settings_first_ = std::min(settings_first_, settings_row_);
+            int until = rows - 1;
+            for (int i = settings_row_ + 1; i < rows; ++i)
+                if (category.rows[i].kind != 3 && category.rows[i].kind != 4) until = settings_row_;
             const auto fits = [&](int first) {
                 float total = 0;
-                for (int i = first; i <= settings_row_; ++i) total += height(category.rows[i]);
+                for (int i = first; i <= until; ++i) total += height(category.rows[i]);
                 return total <= pane_height - 64;
             };
             while (settings_first_ < settings_row_ && !fits(settings_first_)) ++settings_first_;
+            // A sub-section's first row brings its heading with it.
+            if (settings_first_ > 0 && category.rows[settings_first_ - 1].kind == 4 && fits(settings_first_ - 1))
+                --settings_first_;
         }
         settings_first_ = std::clamp(settings_first_, 0, std::max(0, rows - 1));
         float y = 64;
@@ -1632,10 +1691,21 @@ void LibraryScene::DrawSettings()
         {
             shown_until = i + 1;
             const auto& entry = category.rows[i];
+            if (entry.kind == 4)
+            {
+                // A sub-heading: small, violet and bold, a little apart from
+                // the rows above.
+                Label(At(pane_x + 20, pane_top + y + (i == settings_first_ ? 4 : 14), pane_width - 40, 26),
+                      entry.title, 15, kViolet, Font::Bold);
+                y += 44;
+                continue;
+            }
             if (entry.kind == 3)
             {
-                Label(At(pane_x + 20, pane_top + y, pane_width - 40, 40), entry.title, 15, kSecondary);
-                y += 40;
+                const float note = height(entry);
+                Label(At(pane_x + 20, pane_top + y + 8, pane_width - 40, note - 8), entry.title, 15, kSecondary,
+                      Font::Regular, Align::Left, true, false);
+                y += note;
                 continue;
             }
             const bool focused = keys && settings_column_ == 1 && i == settings_row_;
@@ -1658,8 +1728,11 @@ void LibraryScene::DrawSettings()
             Clickable(box, [this, entry, i](int) { SettingsActivate(entry, i); });
             y += 62;
         }
-        if (settings_first_ > 0) Label(At(pane_x + pane_width - 24, pane_top + 20, 20, 20), "▲", 12, kSecondary);
-        if (shown_until < rows) Label(At(pane_x + pane_width / 2 - 10, pane_top + pane_height - 22, 20, 20), "▼", 12, kSecondary);
+        // A scrollbar in the margin, clear of the rows, when they do not all fit.
+        float before = 0, shown = 0, after = 0;
+        for (int i = 0; i < rows; ++i)
+            (i < settings_first_ ? before : i < shown_until ? shown : after) += height(category.rows[i]);
+        Scrollbar(pane_x + pane_width + 22, pane_top + 64, pane_height - 72, before, shown, after);
     }
     // The right pane slides in: from the right going deeper, from the left coming back.
     const float progress = Progress(settings_motion_at_, 220ms);
@@ -1690,7 +1763,7 @@ void LibraryScene::DrawSettings()
 void LibraryScene::ApplyChoice(std::size_t index, std::size_t value)
 {
     auto preferences = LoadPlaybackPreferences();
-    PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame()).at(index).apply(preferences, value);
+    SettingsChoices(preferences).at(index).apply(preferences, value);
     if (!SavePlaybackPreferences(preferences))
     {
         message_ = Tr("Impossible d’enregistrer les réglages vidéo.");
@@ -1700,6 +1773,7 @@ void LibraryScene::ApplyChoice(std::size_t index, std::size_t value)
     SetUiLanguageForMarket(AmazonAuth::Load(saved) ? saved.market_code : preferences.market);
     if (!preferences.market.empty() && !saved_) market_ = preferences.market;
     if (host_.Fullscreen() != preferences.fullscreen) host_.SetFullscreen(preferences.fullscreen);
+    text_scale_ = static_cast<float>(preferences.text_size) / 100;
     if (simple_ != preferences.simple_library)
     {
         simple_ = preferences.simple_library;

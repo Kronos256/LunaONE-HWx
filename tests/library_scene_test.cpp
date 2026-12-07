@@ -6,7 +6,11 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <deque>
+#include <filesystem>
 
 namespace
 {
@@ -23,6 +27,7 @@ class Host final : public ui::SceneHost
     void Play(const luna::LunaClient&, const luna::Game& game) override { played.push_back(game.title); }
     bool Fullscreen() override { return fullscreen; }
     void SetFullscreen(bool value) override { fullscreen = value; }
+    bool TouchScreen() override { return touch; }
     void OpenUrl(const std::string&) override {}
     void Quit() override {}
     std::string SystemStatus() override { return "12:00 · LAN"; }
@@ -31,6 +36,7 @@ class Host final : public ui::SceneHost
     std::vector<std::string> played;
     int redraws = 0;
     bool fullscreen = false;
+    bool touch = false;
 };
 
 bool HasText(const std::vector<ui::Paint>& paints, const std::string& text)
@@ -43,6 +49,14 @@ bool HasText(const std::vector<ui::Paint>& paints, const std::string& text)
 
 int main()
 {
+    // Settings in a folder of their own, not the user's.
+    const auto directory = std::filesystem::temp_directory_path() /
+                           ("lunaone-scene-" + std::to_string(std::rand()) + std::to_string(::time(nullptr)));
+#if defined(_WIN32)
+    _putenv_s("LUNAONE_DATA_DIR", directory.string().c_str());
+#else
+    setenv("LUNAONE_DATA_DIR", directory.c_str(), 1);
+#endif
     SetUiLanguageForMarket("fr");
     Host host;
     ui::LibraryScene scene(host);
@@ -117,11 +131,52 @@ int main()
     assert(HasText(paints, "‹   Langue") && HasText(paints, "Automatique"));
     assert(scene.Escape() && scene.SettingsOpen());
     scene.Navigate(ui::Move::Left, ui::InputDevice::Keyboard);
+    // Manette: its rows under sub-headings, the touch controller's on a
+    // touch screen, then the shortcuts.
+    // A scrollbar shows, in the margin right of the rows, only when they do
+    // not all fit.
+    const auto scrollbar = [](const std::vector<ui::Paint>& all) {
+        return std::ranges::any_of(all, [](const auto& paint) {
+            return paint.kind == ui::Paint::Kind::Rect && paint.box.x > 1280 - 64 && paint.box.y > 150 && paint.box.w < 10;
+        });
+    };
+    assert(!scrollbar(scene.Draw(1280, 720)));
+    host.touch = true;
+    scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "Boutons et joysticks") && HasText(paints, "Intervertir A/B") &&
+           !HasText(paints, "Raccourcis") && scrollbar(paints));
+    // The rows take the focus, never a heading; the last one brings the
+    // shortcuts into view.
+    scene.Navigate(ui::Move::Right, ui::InputDevice::Keyboard);
+    for (int i = 0; i < 20; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
+    paints = scene.Draw(1280, 720);
+    assert(HasText(paints, "Clavier virtuel") && HasText(paints, "Opacité du bouton Clavier") &&
+           HasText(paints, "Raccourcis") && !HasText(paints, "Boutons et joysticks"));
+    scene.Navigate(ui::Move::Left, ui::InputDevice::Keyboard);
+    scene.Navigate(ui::Move::Up, ui::InputDevice::Keyboard);
+    host.touch = false;
     for (int i = 0; i < 4; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
     paints = scene.Draw(1280, 720);
-    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.2") &&
+    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V1.3") &&
            HasText(paints, "Projet non affilié à Amazon ni à Amazon Luna."));
     assert(scene.Escape() && !scene.SettingsOpen());
+    // The text size setting: every text larger, and measured as drawn.
+    {
+        auto larger = LoadPlaybackPreferences();
+        assert(larger.text_size == 100);
+        const auto title = [](const std::vector<ui::Paint>& all) {
+            return std::ranges::find_if(all, [](const auto& paint) { return paint.text == "JOUER"; })->size;
+        };
+        const float usual = title(scene.Draw(1280, 720));
+        larger.text_size = 130;
+        assert(SavePlaybackPreferences(larger));
+        ui::LibraryScene bigger(host);
+        bigger.ShowGames(std::make_shared<luna::LunaClient>(luna::CookieJar {}), games);
+        assert(std::abs(title(bigger.Draw(1280, 720)) - usual * 1.3f) < 0.01f);
+        larger.text_size = 100;
+        assert(SavePlaybackPreferences(larger));
+    }
     // Back down from the icons to the covers.
     scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
 

@@ -8,6 +8,7 @@
 #include "fullscreen.hpp"
 #include "../desktop/sdl_controllers.hpp"
 #include "../desktop/touch_pad.hpp"
+#include "ui/game_keyboard.hpp"
 #include "video_decoder.hpp"
 #include "keyboard_mouse.hpp"
 #include "artwork.hpp"
@@ -658,6 +659,16 @@ class Player
         {
         case WM_POINTERDOWN:
             if (!Playing()) return false;
+            {
+                RECT client{};
+                GetClientRect(window_, &client);
+                if (session_.TapKeyboard(x, y, static_cast<float>(client.right), static_cast<float>(client.bottom),
+                                         KeyboardUnit()))
+                {
+                    InvalidateRect(window_, nullptr, FALSE);
+                    return true;
+                }
+            }
             LayoutTouch();
             if (!touch_->Begin(id, x, y)) return false;
             touch_fingers_.insert(id);
@@ -870,6 +881,7 @@ class Player
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
             lunaone::desktop::SdlControllers controllers;
             std::uint32_t previous_buttons = 0;
+            std::uint64_t keyboard_revision = 0;
             while (input_running_.load())
             {
                 lunanx::input::GamepadState pad;
@@ -882,6 +894,7 @@ class Player
                 {
                     controller_seen_ = true;
                     family_ = controllers.Family();
+                    session_.SetControllerFamily(controllers.Family());
                 }
                 // A controller takes priority over the keyboard and the mouse.
                 session_.SetControllerConnected(connected);
@@ -910,6 +923,12 @@ class Player
                 else
                 {
                     session_.SetGamepad(overlay_.Update({}));
+                }
+                // The on-screen keyboard opened, closed or changed: draw it again.
+                if (const auto revision = session_.KeyboardRevision(); revision != keyboard_revision)
+                {
+                    keyboard_revision = revision;
+                    InvalidateRect(target, nullptr, FALSE);
                 }
                 std::this_thread::sleep_for(2ms);
             }
@@ -1028,7 +1047,10 @@ class Player
         GetClientRect(window_, &bounds);
         // With the on-screen controller, the picture and the controller are
         // drawn off screen and shown together, so that it never flickers.
-        const bool layered = touch_ && Playing() && bounds.right > 0 && bounds.bottom > 0 && BackBuffer(window_dc, bounds);
+        // The on-screen keyboard (L1 + L2 + R1 + R2) goes over the picture the same way.
+        keyboard_ = Playing() ? session_.Keyboard() : std::nullopt;
+        const bool layered = (touch_ || keyboard_) && Playing() && bounds.right > 0 && bounds.bottom > 0 &&
+                             BackBuffer(window_dc, bounds);
         const HDC dc = layered ? back_dc_ : window_dc;
         const auto* frame = displayed_frame_.get();
         if (!frame)
@@ -1172,7 +1194,7 @@ class Player
 
     void PaintTouch(HDC dc, const RECT& bounds)
     {
-        LayoutTouch();
+        if (touch_) LayoutTouch();
         if (!d2d_ && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_.GetAddressOf()))) return;
         if (!write_ && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                                   reinterpret_cast<IUnknown**>(write_.GetAddressOf()))))
@@ -1190,10 +1212,16 @@ class Player
         touch_target_->BeginDraw();
         {
             Direct2DCanvas canvas(touch_target_.Get(), d2d_.Get(), write_.Get());
-            if (canvas.Ready()) touch_->Paint(canvas);
+            if (canvas.Ready() && touch_) touch_->Paint(canvas);
+            if (canvas.Ready() && keyboard_)
+                lunanx::ui::PaintGameKeyboard(canvas, *keyboard_, static_cast<float>(bounds.right),
+                                              static_cast<float>(bounds.bottom), KeyboardUnit());
         }
         if (touch_target_->EndDraw() == D2DERR_RECREATE_TARGET) touch_target_.Reset();
     }
+
+    // Keys stay as large on a dense screen as on a 96 DPI one.
+    float KeyboardUnit() const { return 76.0f * static_cast<float>(GetDpiForWindow(window_)) / 96.0f; }
 
     HWND owner_, window_{};
     std::atomic<bool> launching_{true};
@@ -1234,6 +1262,7 @@ class Player
     // The on-screen controller on a touch screen, the fingers it holds, and
     // whether a controller is in hand (read by the input thread).
     std::unique_ptr<lunaone::desktop::TouchPad> touch_;
+    std::optional<lunanx::ui::GameKeyboardView> keyboard_;
     std::set<UINT32> touch_fingers_;
     std::atomic<bool> pad_connected_{false};
     HDC back_dc_{};

@@ -15,6 +15,7 @@
 #include "webrtc/luna_stream_session.hpp"
 #import "watch_mirror.hpp"
 #import "touch_gamepad_view.hpp"
+#import "game_keyboard_view.hpp"
 
 #import <AVFAudio/AVFAudio.h>
 #import <GameController/GameController.h>
@@ -186,6 +187,9 @@ struct Playback
     // The on-screen controller, if the settings allow it; hidden while a
     // controller is connected, and with its own show/hide button.
     LunaTouchGamepadView* _touchPad;
+    // The on-screen keyboard (L1 + L2 + R1 + R2), over the controller.
+    LunaGameKeyboardView* _keyboardView;
+    std::uint64_t _keyboardRevision;
     BOOL _touchWanted;
     BOOL _padConnected;
     // Shared with the controller queue, which updates it on every change.
@@ -335,10 +339,13 @@ struct Playback
         }];
         // Done in the editor: its size, opacity and places become the
         // settings', and the controller shows again unless a controller is in hand.
-        [_touchPad setLayoutHandler:[weakSelf](int size, int opacity, const std::string& layout) {
+        [_touchPad setLayoutHandler:[weakSelf](int size, int opacity, int toggle_opacity, int keyboard_opacity,
+                                               const std::string& layout) {
             auto settings = lunanx::LoadPlaybackPreferences();
             settings.touch_size = size;
             settings.touch_opacity = opacity;
+            settings.touch_toggle_opacity = toggle_opacity;
+            settings.keyboard_button_opacity = keyboard_opacity;
             settings.touch_layout = layout;
             lunanx::SavePlaybackPreferences(settings);
             if (LunaPlayerController* strongSelf = weakSelf)
@@ -347,8 +354,22 @@ struct Playback
                 [strongSelf->_touchPad setControlsVisible:!strongSelf->_padConnected];
             }
         }];
+        // « ABC »: the on-screen keyboard opens, or closes.
+        [_touchPad setKeyboardHandler:[weakSelf] {
+            LunaPlayerController* strongSelf = weakSelf;
+            if (strongSelf && strongSelf->_playback) strongSelf->_playback->stream.ToggleKeyboard();
+        }];
         [self.view addSubview:_touchPad];
     }
+    _keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:self.view.bounds];
+    _keyboardView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _keyboardView.hidden = YES;
+    __weak LunaPlayerController* weakPlayer = self;
+    _keyboardView.tap = [weakPlayer](float x, float y, float width, float height) {
+        LunaPlayerController* strongSelf = weakPlayer;
+        if (strongSelf && strongSelf->_playback) strongSelf->_playback->stream.TapKeyboard(x, y, width, height);
+    };
+    [self.view addSubview:_keyboardView];
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(closePlayer)]];
 }
 
@@ -356,7 +377,7 @@ struct Playback
 // leaves the game.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer shouldReceiveTouch:(UITouch*)touch
 {
-    return !_touchPad || ![touch.view isDescendantOfView:_touchPad];
+    return (!_touchPad || ![touch.view isDescendantOfView:_touchPad]) && ![touch.view isDescendantOfView:_keyboardView];
 }
 
 - (void)viewDidLayoutSubviews
@@ -512,6 +533,12 @@ struct Playback
     }
     if (_gamepads)
         _gamepads->Follow(controller);
+    if (controller) _playback->stream.SetControllerFamily(lunaone::apple::ControllerFamilyOf(controller));
+    if (const auto revision = _playback->stream.KeyboardRevision(); revision != _keyboardRevision)
+    {
+        _keyboardRevision = revision;
+        [_keyboardView showKeyboard:_playback->stream.Keyboard()];
+    }
     if (_exitRequested->load())
     {
         [self closePlayer];

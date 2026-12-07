@@ -27,6 +27,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <set>
 #include <thread>
@@ -49,6 +50,12 @@ const char* const kSections[] = {"Top 10", "Reprendre", "Tous les jeux", "Luna P
 
 NSString* Text(const std::string& text) { return [NSString stringWithUTF8String:text.c_str()] ?: @""; }
 NSString* Label(const char* source) { return Text(lunanx::Tr(source)); }
+// The settings rows the Mac honours: decoder, picture filter, full screen and
+// text size; no touch controller.
+std::vector<lunanx::PlaybackChoice> MacChoices(const lunanx::PlaybackPreferences& preferences)
+{
+    return lunanx::PlaybackChoices(preferences, true, true, true, false, true, true);
+}
 
 NSColor* Argb(std::uint32_t argb)
 {
@@ -435,7 +442,7 @@ struct SettingsEntry
 {
     NSString* title = nil;
     NSString* value = nil;
-    // 0 choice with a list of values, 1 switch, 2 action, 3 note.
+    // 0 choice with a list of values, 1 switch, 2 action, 3 note, 4 sub-heading.
     int kind = 0;
     int choice = -1;
     bool on = false;
@@ -473,6 +480,8 @@ struct SettingsCategory
     NSString* _message;
     // Design canvas: LibraryScreen's 1280 × 720 points, scaled to the window.
     CGFloat _scale, _width, _offsetY;
+    // « Taille du texte » : every text smaller or larger, 0.8 to 1.3.
+    CGFloat _textScale;
     // The sign-in screen centres its 1280-wide design; the library uses the full width.
     CGFloat _offsetX;
     // Library focus.
@@ -740,7 +749,8 @@ struct SettingsCategory
 
 - (NSFont*)font:(CGFloat)size bold:(BOOL)bold
 {
-    return bold ? [NSFont systemFontOfSize:size * _scale weight:NSFontWeightBold] : [NSFont systemFontOfSize:size * _scale];
+    const CGFloat points = size * _scale * (_textScale > 0 ? _textScale : 1);
+    return bold ? [NSFont systemFontOfSize:points weight:NSFontWeightBold] : [NSFont systemFontOfSize:points];
 }
 
 - (NSTextField*)label:(NSString*)text size:(CGFloat)size color:(std::uint32_t)color bold:(BOOL)bold
@@ -824,6 +834,28 @@ struct SettingsCategory
     return button;
 }
 
+// A scrollbar in the margin, in layout units, when not everything fits:
+// `before`, `shown` and `after` measure the hidden and visible parts.
+- (void)scrollbarIn:(NSView*)parent x:(CGFloat)x top:(CGFloat)top height:(CGFloat)height
+             before:(CGFloat)before shown:(CGFloat)shown after:(CGFloat)after
+{
+    if (before <= .5 && after <= .5) return;
+    const CGFloat total = before + shown + after;
+    const CGFloat thumb = std::clamp(height * shown / total, CGFloat(36), height);
+    const CGFloat at = top + (height - thumb) * before / std::max<CGFloat>(1, before + after);
+    [self shape:0x24ffffff radius:3 stroke:0 strokeColor:0 frame:[self x:x y:top w:6 h:height] in:parent];
+    [self shape:kViolet radius:3 stroke:0 strokeColor:0 frame:[self x:x y:at w:6 h:thumb] in:parent];
+}
+
+// Height, in layout units, of a note wrapped to `width`.
+- (CGFloat)noteHeight:(NSString*)text size:(CGFloat)size width:(CGFloat)width
+{
+    auto label = [NSTextField wrappingLabelWithString:text ?: @""];
+    label.font = [self font:size bold:NO];
+    const CGFloat points = [label.cell cellSizeForBounds:NSMakeRect(0, 0, width * _scale, CGFLOAT_MAX)].height;
+    return std::ceil(points) / std::max<CGFloat>(_scale, .01);
+}
+
 #pragma mark - Rendering
 
 - (void)render
@@ -831,6 +863,7 @@ struct SettingsCategory
     const NSSize size = _root.bounds.size;
     if (size.width < 1 || size.height < 1) return;
     _scale = std::min(size.width / 1280, size.height / 720);
+    _textScale = lunanx::LoadPlaybackPreferences().text_size / 100.0;
     _width = size.width / _scale;
     _offsetY = (size.height - 720 * _scale) / 2;
     _offsetX = 0;
@@ -1960,14 +1993,33 @@ struct SettingsCategory
 // the right pane. ← or Back returns one level, up to the categories.
 - (std::vector<SettingsCategory>)settingsCategories
 {
-    const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), true, true, true);
+    const auto choices = MacChoices(lunanx::LoadPlaybackPreferences());
     std::vector<SettingsCategory> categories;
-    const auto section = [&](lunanx::PlaybackSection which, NSString* icon) {
+    const auto line = [](NSString* text, int kind) {
+        SettingsEntry entry;
+        entry.kind = kind;
+        entry.title = text;
+        return entry;
+    };
+    // A section's rows under their sub-headings; `notes` adds lines at the
+    // end of a sub-section, by its heading.
+    const auto section = [&](lunanx::PlaybackSection which, NSString* icon,
+                             std::map<std::string, std::vector<std::string>> notes = {}) {
         SettingsCategory category {Label(lunanx::PlaybackSectionTitle(which)), icon, {}};
+        std::string group;
+        const auto closeGroup = [&] {
+            for (const auto& note : notes[group]) category.rows.push_back(line(Text(note), 3));
+        };
         for (std::size_t i = 0; i < choices.size(); ++i)
         {
             const auto& choice = choices[i];
             if (choice.section != which) continue;
+            if (choice.group != group)
+            {
+                closeGroup();
+                group = choice.group;
+                if (!group.empty()) category.rows.push_back(line(Text(group), 4));
+            }
             SettingsEntry entry;
             entry.title = Text(choice.title);
             entry.value = Text(choice.labels.at(choice.selected));
@@ -1980,25 +2032,25 @@ struct SettingsCategory
             entry.on = choice.selected == 1;
             category.rows.push_back(entry);
         }
+        closeGroup();
         return category;
     };
     categories.push_back(section(lunanx::PlaybackSection::General, @"settings"));
-    auto controller = section(lunanx::PlaybackSection::Controller, @"gamepad");
-    // The shortcuts, named for the controller in hand.
+    // How the keyboard plays, under its sub-section.
+    std::map<std::string, std::vector<std::string>> controllerNotes;
+    for (const char* note : {"Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue",
+                             "A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT"})
+        controllerNotes[lunanx::Tr("Clavier et souris")].push_back(lunanx::Tr(note));
+    auto controller = section(lunanx::PlaybackSection::Controller, @"gamepad", std::move(controllerNotes));
+    // The shortcuts, named for the controller in hand, under their own heading.
+    controller.rows.push_back(line(Label("Raccourcis"), 4));
     const auto family = lunaone::apple::ControllerFamilyOf(lunaone::apple::ActiveGamepad());
     for (const auto& note : {lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)}),
-                             lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}),
+                             lunanx::TrFormat("Clavier virtuel, menus et jeux : {}", {lunanx::input::KeyboardChordName(family)}),
                              lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}),
                              lunanx::TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
-                                              {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"}),
-                             lunanx::Tr("Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue"),
-                             lunanx::Tr("A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT")})
-    {
-        SettingsEntry entry;
-        entry.kind = 3;
-        entry.title = Text(note);
-        controller.rows.push_back(entry);
-    }
+                                              {"⌃⌥⇧Q / " + lunanx::Tr("Espace + Échap"), "⌃⌥⇧Z"})})
+        controller.rows.push_back(line(Text(note), 3));
     categories.push_back(controller);
     categories.push_back(section(lunanx::PlaybackSection::Advanced, @"display"));
     if (_saved)
@@ -2062,12 +2114,13 @@ struct SettingsCategory
     [self render];
 }
 
-// Focusable rows of a category: choices, switches and actions.
+// Focusable rows of a category: choices, switches and actions, never a
+// note or a sub-heading.
 - (std::vector<int>)settingsTargets:(const SettingsCategory&)category
 {
     std::vector<int> targets;
     for (std::size_t i = 0; i < category.rows.size(); ++i)
-        if (category.rows[i].kind != 3) targets.push_back(static_cast<int>(i));
+        if (category.rows[i].kind != 3 && category.rows[i].kind != 4) targets.push_back(static_cast<int>(i));
     return targets;
 }
 
@@ -2085,7 +2138,7 @@ struct SettingsCategory
         [self applyChoice:entry.choice value:entry.on ? 0 : 1];
         return;
     }
-    const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), true, true, true);
+    const auto choices = MacChoices(lunanx::LoadPlaybackPreferences());
     _settingsEditing = entry.choice;
     _settingsValue = static_cast<int>(choices.at(entry.choice).selected);
     _settingsColumn = 2;
@@ -2152,7 +2205,7 @@ struct SettingsCategory
     }
     else
     {
-        const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), true, true, true);
+        const auto choices = MacChoices(lunanx::LoadPlaybackPreferences());
         const int count = _settingsEditing >= 0 ? static_cast<int>(choices.at(_settingsEditing).labels.size()) : 0;
         if (move == Move::Up) _settingsValue = std::max(0, _settingsValue - 1);
         else if (move == Move::Down) _settingsValue = std::min(count - 1, _settingsValue + 1);
@@ -2242,7 +2295,7 @@ struct SettingsCategory
     [screen addSubview:pane];
     if (_settingsEditing >= 0)
     {
-        const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), true, true, true);
+        const auto choices = MacChoices(lunanx::LoadPlaybackPreferences());
         const auto& choice = choices.at(_settingsEditing);
         auto back = [self control:[self local:0 y:8 w:paneWidth h:44] in:pane clicked:^(NSInteger) {
             [weak settingsMove:Move::Back];
@@ -2276,38 +2329,61 @@ struct SettingsCategory
             [self put:[self label:Text(choice.labels[v]) size:18 color:current ? kText : kSecondary bold:current] in:row
                 frame:[self local:56 y:0 w:paneWidth - 76 h:54]];
         }
-        if (first > 0)
-            [self put:[self label:@"▲" size:12 color:kSecondary bold:NO] in:pane frame:[self local:paneWidth - 24 y:20 w:20 h:20]];
-        if (first + visible < count)
-            [self put:[self label:@"▼" size:12 color:kSecondary bold:NO] in:pane
-                frame:[self local:paneWidth - 24 y:paneHeight - 24 w:20 h:20]];
+        // In the margin, clear of the values.
+        [self scrollbarIn:screen x:paneX + paneWidth + 22 top:104 + 64 height:visible * 62 - 8 before:first
+                    shown:std::min(count, first + visible) - first after:std::max(0, count - first - visible)];
     }
     else
     {
         [self put:[self label:category.title size:22 color:kText bold:YES] in:pane frame:[self local:0 y:8 w:paneWidth h:44]];
-        const auto height = [](const SettingsEntry& entry) -> CGFloat { return entry.kind == 3 ? 40 : 62; };
-        // Keep the focused row inside the pane.
-        if (_settingsColumn == 1)
+        // Notes wrap onto as many lines as their text needs.
+        const int rows = static_cast<int>(category.rows.size());
+        std::vector<CGFloat> heights(rows);
+        for (int i = 0; i < rows; ++i)
+        {
+            const auto& entry = category.rows[i];
+            heights[i] = entry.kind == 3 ? std::max<CGFloat>(40, [self noteHeight:entry.title size:15 width:paneWidth - 40] + 16)
+                       : entry.kind == 4 ? 44 : 62;
+        }
+        // Keep the focused row inside the pane; on the last row that can be
+        // focused, the notes after it come into view too.
+        if (_settingsColumn == 1 && _settingsRow < rows)
         {
             _settingsFirst = std::min(_settingsFirst, _settingsRow);
+            int until = rows - 1;
+            for (int i = _settingsRow + 1; i < rows; ++i)
+                if (category.rows[i].kind != 3 && category.rows[i].kind != 4) until = _settingsRow;
             const auto fits = [&](int first) {
                 CGFloat total = 0;
-                for (int i = first; i <= _settingsRow; ++i) total += height(category.rows[i]);
+                for (int i = first; i <= until; ++i) total += heights[i];
                 return total <= paneHeight - 64;
             };
             while (_settingsFirst < _settingsRow && !fits(_settingsFirst)) ++_settingsFirst;
+            // A sub-section's first row brings its heading with it.
+            if (_settingsFirst > 0 && category.rows[_settingsFirst - 1].kind == 4 && fits(_settingsFirst - 1))
+                --_settingsFirst;
         }
-        _settingsFirst = std::clamp(_settingsFirst, 0, std::max(0, static_cast<int>(category.rows.size()) - 1));
+        _settingsFirst = std::clamp(_settingsFirst, 0, std::max(0, rows - 1));
         CGFloat y = 64;
         int shownUntil = _settingsFirst;
-        for (int i = _settingsFirst; i < static_cast<int>(category.rows.size()) && y + height(category.rows[i]) - 8 <= paneHeight; ++i)
+        for (int i = _settingsFirst; i < rows && y + heights[i] - 8 <= paneHeight; ++i)
         {
             shownUntil = i + 1;
             const auto& entry = category.rows[i];
+            if (entry.kind == 4)
+            {
+                // A sub-heading: small, violet and bold, a little apart from
+                // the rows above.
+                [self put:[self label:entry.title size:15 color:kViolet bold:YES] in:pane
+                    frame:[self local:20 y:y + (i == _settingsFirst ? 4 : 14) w:paneWidth - 40 h:26]];
+                y += 44;
+                continue;
+            }
             if (entry.kind == 3)
             {
-                [self put:[self label:entry.title size:15 color:kSecondary bold:NO] in:pane frame:[self local:20 y:y w:paneWidth - 40 h:40]];
-                y += 40;
+                [self paragraph:entry.title size:15 color:kSecondary bold:NO in:pane
+                          frame:[self local:20 y:y + 8 w:paneWidth - 40 h:heights[i] - 8] centred:NO];
+                y += heights[i];
                 continue;
             }
             const bool focused = keys && _settingsColumn == 1 && i == _settingsRow;
@@ -2341,11 +2417,12 @@ struct SettingsCategory
             }
             y += 62;
         }
-        if (_settingsFirst > 0)
-            [self put:[self label:@"▲" size:12 color:kSecondary bold:NO] in:pane frame:[self local:paneWidth - 24 y:20 w:20 h:20]];
-        if (shownUntil < static_cast<int>(category.rows.size()))
-            [self put:[self label:@"▼" size:12 color:kSecondary bold:NO] in:pane
-                frame:[self local:paneWidth / 2 - 10 y:paneHeight - 22 w:20 h:20]];
+        // A scrollbar in the margin, clear of the rows, when they do not all fit.
+        CGFloat before = 0, shown = 0, after = 0;
+        for (int i = 0; i < rows; ++i)
+            (i < _settingsFirst ? before : i < shownUntil ? shown : after) += heights[i];
+        [self scrollbarIn:screen x:paneX + paneWidth + 22 top:104 + 64 height:paneHeight - 72 before:before
+                    shown:shown after:after];
     }
 
     // The right pane slides in: from the right going deeper, from the left coming back.
@@ -2387,7 +2464,7 @@ struct SettingsCategory
 - (void)applyChoice:(std::size_t)index value:(std::size_t)value
 {
     auto preferences = lunanx::LoadPlaybackPreferences();
-    lunanx::PlaybackChoices(preferences, true, true, true).at(index).apply(preferences, value);
+    MacChoices(preferences).at(index).apply(preferences, value);
     if (!lunanx::SavePlaybackPreferences(preferences))
     {
         _message = Label("Impossible d’enregistrer les réglages vidéo.");

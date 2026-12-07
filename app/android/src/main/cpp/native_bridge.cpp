@@ -486,20 +486,28 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_app_lunacore_android_MainActivity_n
     catch (const std::exception& error) { Throw(env, error); return nullptr; }
 }
 
+// The settings rows Android honours: the decoder from Android 10, the touch
+// controller on a touch screen, and the text size.
+std::vector<lunanx::PlaybackChoice> AndroidChoices(const lunanx::PlaybackPreferences& preferences, bool can_choose_decoder)
+{
+    return lunanx::PlaybackChoices(preferences, can_choose_decoder, false, false, TouchScreen(), true, true);
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity_nativePlaybackChoices(JNIEnv* env, jclass, jboolean can_choose_decoder)
 {
     try
     {
-        // Per row: section title, title, selected index, label count, labels.
-        const auto choices = lunanx::PlaybackChoices(lunanx::LoadPlaybackPreferences(), can_choose_decoder, false,
-                                                     false, TouchScreen());
+        // Per row: section title, sub-heading (or empty), title, selected
+        // index, label count, labels.
+        const auto choices = AndroidChoices(lunanx::LoadPlaybackPreferences(), can_choose_decoder);
         std::size_t count = 0;
-        for (const auto& choice : choices) count += 4 + choice.labels.size();
+        for (const auto& choice : choices) count += 5 + choice.labels.size();
         const auto array = Strings(env, count);
         std::size_t i = 0;
         for (const auto& choice : choices)
         {
             Set(env, array, i++, lunanx::Tr(lunanx::PlaybackSectionTitle(choice.section)));
+            Set(env, array, i++, choice.group);
             Set(env, array, i++, choice.title);
             Set(env, array, i++, std::to_string(choice.selected));
             Set(env, array, i++, std::to_string(choice.labels.size()));
@@ -536,28 +544,45 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_MainActivity_nativeC
     catch (const std::exception& error) { Throw(env, error); return 0; }
 }
 
+// « Taille du texte », in percent: 100, 110, 120 or 130.
+extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_MainActivity_nativeTextSize(JNIEnv* env, jclass)
+{
+    try { return lunanx::LoadPlaybackPreferences().text_size; }
+    catch (const std::exception& error) { Throw(env, error); return 100; }
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_MainActivity_nativeVirtualKeyboard(JNIEnv* env, jclass)
 {
     try { return lunanx::LoadPlaybackPreferences().virtual_keyboard; }
     catch (const std::exception& error) { Throw(env, error); return JNI_FALSE; }
 }
 
-// The controller shortcuts, named as printed on the controller (USB vendor id).
+// The controller's notes, as pairs: the sub-heading they close (empty: the
+// shortcuts, under their own heading), then the note. The shortcuts are named
+// as printed on the controller (USB vendor id).
 extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity_nativeShortcutNotes(
     JNIEnv* env, jclass, jint vendor)
 {
     return RunArray(env, [&] {
         const auto family = lunanx::input::ControllerFamilyFromVendor(static_cast<unsigned>(vendor));
-        const bool touch = TouchScreen();
-        auto result = Strings(env, touch ? 6 : 5);
-        Set(env, result, 0, lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)}));
-        Set(env, result, 1, lunanx::TrFormat("Clavier virtuel : {}", {lunanx::input::KeyboardChordName(family)}));
-        Set(env, result, 2, lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)}));
-        Set(env, result, 3, lunanx::Tr("Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue"));
-        Set(env, result, 4, lunanx::Tr("A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT"));
-        if (touch)
-            Set(env, result, 5, lunanx::Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran "
-                                           "pour déplacer et redimensionner les touches"));
+        const std::string keyboard = lunanx::Tr("Clavier et souris");
+        std::vector<std::pair<std::string, std::string>> notes = {
+            {keyboard, lunanx::Tr("Clavier : flèches ou ZQSD bougent, Espace A, Échap B, X X, Y Y, Entrée Menu, Tab Vue")},
+            {keyboard, lunanx::Tr("A/E (Q/E en QWERTY) LB/RB, 1/3 LT/RT · Souris : un clic la prend, caméra, clic gauche RT, droit LT")},
+            {"", lunanx::TrFormat("Quitter une partie : {}", {lunanx::input::ExitChordName(family)})},
+            {"", lunanx::TrFormat("Clavier virtuel, menus et jeux : {}", {lunanx::input::KeyboardChordName(family)})},
+            {"", lunanx::TrFormat("Infos techniques en jeu : {}", {lunanx::input::OverlayChordName(family)})},
+        };
+        if (TouchScreen())
+            notes.push_back({lunanx::Tr("Manette tactile"),
+                             lunanx::Tr("Manette tactile : en partie, maintiens son bouton en haut de l’écran "
+                                        "pour déplacer et redimensionner les touches")});
+        auto result = Strings(env, notes.size() * 2);
+        for (std::size_t i = 0; i < notes.size(); ++i)
+        {
+            Set(env, result, i * 2, notes[i].first);
+            Set(env, result, i * 2 + 1, notes[i].second);
+        }
         return result;
     });
 }
@@ -568,7 +593,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_MainActivity_nat
     try
     {
         auto prefs = lunanx::LoadPlaybackPreferences();
-        lunanx::PlaybackChoices(prefs, can_choose_decoder, false, false, TouchScreen()).at(row).apply(prefs, choice);
+        AndroidChoices(prefs, can_choose_decoder).at(row).apply(prefs, choice);
         if (!lunanx::SavePlaybackPreferences(prefs)) return JNI_FALSE;
         DeviceRegistration registration;
         lunanx::SetUiLanguageForMarket(AmazonAuth::Load(registration) ? registration.market_code : prefs.market);

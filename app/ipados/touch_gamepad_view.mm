@@ -2,6 +2,7 @@
 
 #import "touch_gamepad_view.hpp"
 
+#include "core/playback_preferences.hpp"
 #include "input/touch_gamepad.hpp"
 
 #import <QuartzCore/QuartzCore.h>
@@ -103,7 +104,8 @@ std::string Signature(const std::vector<TouchShape>& shapes)
     std::string signature;
     for (const auto& s : shapes)
         signature += std::to_string(static_cast<int>(s.kind)) + s.label + std::to_string(s.x) + ',' + std::to_string(s.y) +
-                     ',' + std::to_string(s.w) + ',' + std::to_string(s.selected) + std::to_string(s.masked) + ';';
+                     ',' + std::to_string(s.w) + ',' + std::to_string(s.selected) + std::to_string(s.masked) + ',' +
+                     std::to_string(s.opacity) + ';';
     return signature;
 }
 
@@ -139,7 +141,8 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     lunanx::input::TouchGamepad _pad;
     std::function<void(const lunanx::input::GamepadState&)> _stateHandler;
     std::function<void(bool)> _toggleHandler;
-    std::function<void(int, int, const std::string&)> _layoutHandler;
+    std::function<void()> _keyboardHandler;
+    std::function<void(int, int, int, int, const std::string&)> _layoutHandler;
     lunanx::input::GamepadState _sent;
     std::vector<ShapeLayers> _layers;
     std::string _signature;
@@ -172,7 +175,11 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
 
 - (void)setStateHandler:(std::function<void(const lunanx::input::GamepadState&)>)handler { _stateHandler = std::move(handler); }
 - (void)setToggleHandler:(std::function<void(bool)>)handler { _toggleHandler = std::move(handler); }
-- (void)setLayoutHandler:(std::function<void(int, int, const std::string&)>)handler { _layoutHandler = std::move(handler); }
+- (void)setKeyboardHandler:(std::function<void()>)handler { _keyboardHandler = std::move(handler); }
+- (void)setLayoutHandler:(std::function<void(int, int, int, int, const std::string&)>)handler
+{
+    _layoutHandler = std::move(handler);
+}
 - (BOOL)controlsVisible { return _pad.Visible(); }
 
 - (void)setControlsVisible:(BOOL)visible
@@ -185,6 +192,9 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
 {
     _pad.SetSize(percent);
     _pad.LoadLayout(layout);
+    const auto settings = lunanx::LoadPlaybackPreferences();
+    _pad.SetKeyboardButton(settings.virtual_keyboard && settings.keyboard_button);
+    _pad.SetButtonOpacities(settings.touch_toggle_opacity, settings.keyboard_button_opacity);
     [self refresh];
 }
 
@@ -202,8 +212,8 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     // never so faint that the controls cannot be found to move them.
     const CGFloat opacity = _pad.Opacity() / 100.0;
     _controls.opacity = static_cast<float>(_pad.Editing() ? std::max<CGFloat>(opacity, .2) : opacity);
-    // The show/hide button stays discreet, and never fades out of sight.
-    _toggle.opacity = static_cast<float>(_pad.Visible() ? std::max<CGFloat>(opacity, .35) : .4);
+    // Show/hide and « ABC » carry their own opacity, shape by shape.
+    _toggle.opacity = 1;
     [CATransaction commit];
 }
 
@@ -271,12 +281,14 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     for (const auto& s : shapes)
     {
         const bool tool = s.role != TouchShape::Role::Control;
-        CALayer* root = tool ? _tools : s.kind == TouchShape::Kind::Toggle ? _toggle : _controls;
+        // Show/hide and « ABC » have their own opacity, outside the controls'.
+        const bool own = s.opacity >= 0;
+        CALayer* root = tool ? _tools : own ? _toggle : _controls;
         // One layer per control, so that a part hidden in game shows faintly
         // in the editor.
         CALayer* parent = [CALayer layer];
         parent.frame = root.bounds;
-        parent.opacity = s.masked ? (s.selected ? .55f : .3f) : 1;
+        parent.opacity = (s.masked ? (s.selected ? .55f : .3f) : 1) * (own ? s.opacity / 100.0f : 1);
         [root addSublayer:parent];
         ShapeLayers layers;
         auto base = [CAShapeLayer layer];
@@ -457,7 +469,7 @@ static std::uint64_t FingerOf(UITouch* touch)
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
     const double now = CACurrentMediaTime();
-    bool toggled = false, started = false, finished = false;
+    bool toggled = false, started = false, finished = false, keyboard = false;
     for (UITouch* touch in touches)
     {
         const auto point = [touch locationInView:self];
@@ -467,16 +479,19 @@ static std::uint64_t FingerOf(UITouch* touch)
         case lunanx::input::TouchEvent::Toggled: toggled = true; break;
         case lunanx::input::TouchEvent::EditStarted: started = true; break;
         case lunanx::input::TouchEvent::EditFinished: finished = true; break;
+        case lunanx::input::TouchEvent::Keyboard: keyboard = true; break;
         case lunanx::input::TouchEvent::None: break;
         }
     }
-    if (started)
+    if (started || keyboard)
         [_haptic impactOccurred];
     [self refresh];
     if (toggled && _toggleHandler)
         _toggleHandler(_pad.Visible());
+    if (keyboard && _keyboardHandler)
+        _keyboardHandler();
     if (finished && _layoutHandler)
-        _layoutHandler(_pad.Size(), _pad.Opacity(), _pad.SaveLayout());
+        _layoutHandler(_pad.Size(), _pad.Opacity(), _pad.ToggleOpacity(), _pad.KeyboardOpacity(), _pad.SaveLayout());
 }
 
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event

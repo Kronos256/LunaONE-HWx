@@ -387,6 +387,18 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 {
     std::lock_guard lock(mutex_);
     controller_pad_ = state;
+    // Once the game shows (its input channel open), not on the launch screen.
+    if (preferences_.virtual_keyboard && input_open_.load())
+    {
+        // The keyboard reads A/B and X/Y as the player set them.
+        std::vector<ui::TypedKey> typed;
+        keyboard_capture_ = game_keyboard_.Update(
+            input::ApplyControllerOptions(state, {preferences_.swap_ab, preferences_.swap_xy}),
+            std::chrono::steady_clock::now(), typed);
+        QueueTyped(typed);
+        if (keyboard_revision_.exchange(game_keyboard_.Revision()) != game_keyboard_.Revision())
+            LogRuntimeEvent("luna", "game_keyboard", game_keyboard_.Open() ? "open" : "closed");
+    }
     UpdateGamepad();
     // The first face-button presses, pressed and sent, show in the journal
     // that the A/B and X/Y options reach the game.
@@ -404,10 +416,22 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 // it is labelled.
 void LunaStreamSession::UpdateGamepad()
 {
+    // While the on-screen keyboard types, the controller stays out of the game.
+    const auto held = keyboard_capture_ ? input::GamepadState {} : controller_pad_;
     const auto controller = input::ApplyControllerOptions(
-        controller_pad_, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
+        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
     // The keyboard and the mouse together make one more controller.
     auto keyboard = keyboard_pad_.State();
+    // Steam, DS4Windows or a controller's keyboard mode can send the D-pad as
+    // arrow keys too: while the D-pad is held, the arrows do not move the left
+    // stick, so that the D-pad stays a D-pad in the game.
+    constexpr auto dpad = input::kDpadUp | input::kDpadDown | input::kDpadLeft | input::kDpadRight;
+    if ((held.buttons & dpad) && (keyboard.left_x || keyboard.left_y))
+    {
+        keyboard.left_x = keyboard.left_y = 0;
+        if (!std::exchange(dpad_arrows_logged_, true))
+            LogRuntimeEvent("luna", "dpad_arrow_keys", "arrows held with the D-pad: left stick kept still");
+    }
     keyboard.right_x = mouse_pad_.right_x;
     keyboard.right_y = mouse_pad_.right_y;
     keyboard.left_trigger = std::max(keyboard.left_trigger, mouse_pad_.left_trigger);
@@ -538,6 +562,72 @@ void LunaStreamSession::SendMouseWheel(int dx, int dy)
     std::lock_guard lock(mutex_);
     if (dx) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(0, dx), false});
     if (dy) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(1, dy), false});
+}
+
+std::optional<ui::GameKeyboardView> LunaStreamSession::Keyboard() const
+{
+    std::lock_guard lock(mutex_);
+    if (!game_keyboard_.Open())
+        return std::nullopt;
+    return game_keyboard_.View(static_cast<input::ControllerFamily>(family_.load()), preferences_.swap_ab,
+                               preferences_.swap_xy);
+}
+
+bool LunaStreamSession::TapKeyboard(float x, float y, float width, float height, float max_unit)
+{
+    std::lock_guard lock(mutex_);
+    std::vector<ui::TypedKey> typed;
+    const bool hit = game_keyboard_.Tap(x, y, width, height, typed, max_unit);
+    QueueTyped(typed);
+    keyboard_revision_.store(game_keyboard_.Revision());
+    return hit;
+}
+
+void LunaStreamSession::ToggleKeyboard()
+{
+    std::lock_guard lock(mutex_);
+    if (!preferences_.virtual_keyboard || !input_open_.load())
+        return;
+    game_keyboard_.Toggle();
+    std::vector<ui::TypedKey> typed;
+    keyboard_capture_ = game_keyboard_.Update(
+        input::ApplyControllerOptions(controller_pad_, {preferences_.swap_ab, preferences_.swap_xy}),
+        std::chrono::steady_clock::now(), typed);
+    QueueTyped(typed);
+    keyboard_revision_.store(game_keyboard_.Revision());
+    LogRuntimeEvent("luna", "game_keyboard", game_keyboard_.Open() ? "open (ABC)" : "closed (ABC)");
+    UpdateGamepad();
+}
+
+namespace
+{
+// Whether a character needs Shift on a US keyboard, as Luna's machines use.
+bool NeedsShift(const std::string& key)
+{
+    if (key.size() != 1)
+        return false;
+    const char c = key[0];
+    return (c >= 'A' && c <= 'Z') || std::string_view("~!@#$%^&*()_+{}|:\"<>?").find(c) != std::string_view::npos;
+}
+} // namespace
+
+// Each key goes down, then up, as a person types it; Shift around capitals
+// and symbols. Called with mutex_ held.
+void LunaStreamSession::QueueTyped(const std::vector<ui::TypedKey>& typed)
+{
+    using namespace std::chrono_literals;
+    for (const auto& key : typed)
+    {
+        // Letters with accents keep the case they were typed in; the rest
+        // follows the US keyboard.
+        const bool shift = key.key.size() == 1 ? NeedsShift(key.key) : key.shift && key.key != "Backspace" && key.key != "Enter";
+        if (shift)
+            typed_events_.push_back({"Shift", input::KeyLocation::Left, true, 20ms});
+        typed_events_.push_back({key.key, input::KeyLocation::Standard, true, 30ms});
+        typed_events_.push_back({key.key, input::KeyLocation::Standard, false, shift ? 20ms : 30ms});
+        if (shift)
+            typed_events_.push_back({"Shift", input::KeyLocation::Left, false, 30ms});
+    }
 }
 
 void LunaStreamSession::ReleaseKeyboardMouse()
@@ -744,6 +834,14 @@ void LunaStreamSession::Stream(Connection& connection)
         {
             std::lock_guard lock(mutex_);
             messages.swap(keyboard_mouse_);
+            // What the on-screen keyboard typed, at its own pace.
+            while (!typed_events_.empty() && now >= typed_due_)
+            {
+                const auto& event = typed_events_.front();
+                messages.push_back({input::LunaInputEncoder::EncodeKey(event.key, event.location, event.down), !event.down});
+                typed_due_ = now + event.after;
+                typed_events_.pop_front();
+            }
             // At most one movement every 8 ms, as the web client sends them.
             if (motion_pending_ && now - last_motion >= 8ms)
             {

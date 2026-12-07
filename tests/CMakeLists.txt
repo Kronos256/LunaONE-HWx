@@ -24,6 +24,7 @@ lunaone_test(keyboard_mouse_input)
 lunaone_test(touch_gamepad)
 lunaone_test(keyboard_relay)
 lunaone_test(keyboard_gamepad)
+lunaone_test(game_keyboard)
 
 target_link_libraries(amazon_device_sign_in PRIVATE jansson)
 target_link_libraries(luna_recent_catalog PRIVATE jansson)

@@ -66,7 +66,7 @@ inline void Label(TouchCanvas& canvas, const std::string& text, float x, float y
 // controls with white edges, the D-pad's held arms lit, the stick knobs where
 // the thumbs push them, and in the editor its text and buttons.
 inline void PaintTouchPad(TouchCanvas& canvas, const std::vector<lunanx::input::TouchShape>& shapes, float unit,
-                          float opacity, bool visible, bool editing)
+                          float opacity, [[maybe_unused]] bool visible, bool editing)
 {
     using namespace touch_detail;
     using Kind = lunanx::input::TouchShape::Kind;
@@ -79,11 +79,11 @@ inline void PaintTouchPad(TouchCanvas& canvas, const std::vector<lunanx::input::
     {
         // A part hidden in game shows faintly in the editor.
         const float masked = s.masked ? (s.selected ? 0.55f : 0.3f) : 1.0f;
-        // The show/hide button stays discreet, and never fades out of sight;
-        // the editor's own buttons are always fully visible.
+        // Show/hide and « ABC » have their own opacity, down to 0 %; the
+        // editor's own buttons are always fully visible.
         const float alpha = s.role != Role::Control ? 1.0f
-                            : s.kind == Kind::Toggle ? (visible ? std::max(opacity, 0.35f) : 0.4f)
-                                                     : controls * masked;
+                            : s.opacity >= 0        ? static_cast<float>(s.opacity) / 100 * masked
+                                                    : controls * masked;
         const bool lit = s.pressed && s.kind != Kind::DPad && s.kind != Kind::Stick;
         const std::uint32_t base = s.role == Role::Primary ? kPrimary : s.role == Role::Tool ? kToolFill : Black(0.55f * alpha);
         const std::uint32_t fill = lit ? White(0.55f * alpha) : base;
@@ -188,6 +188,8 @@ class TouchPad
     {
         pad_.SetSize(settings.touch_size);
         pad_.SetOpacity(settings.touch_opacity);
+        pad_.SetKeyboardButton(settings.virtual_keyboard && settings.keyboard_button);
+        pad_.SetButtonOpacities(settings.touch_toggle_opacity, settings.keyboard_button_opacity);
         pad_.LoadLayout(settings.touch_layout);
     }
 
@@ -222,6 +224,14 @@ class TouchPad
             // For this game only; the setting stays as it is.
             wanted_ = pad_.Visible();
             break;
+        case lunanx::input::TouchEvent::Keyboard:
+        {
+            // « ABC »: State() holds L1 + L2 + R1 + R2 for a moment, which
+            // the session reads like the chord on a controller.
+            std::lock_guard lock(mutex_);
+            keyboard_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+            break;
+        }
         case lunanx::input::TouchEvent::EditFinished:
         {
             // Done: its size, opacity and places become the settings', and it
@@ -229,6 +239,8 @@ class TouchPad
             auto settings = lunanx::LoadPlaybackPreferences();
             settings.touch_size = pad_.Size();
             settings.touch_opacity = pad_.Opacity();
+            settings.touch_toggle_opacity = pad_.ToggleOpacity();
+            settings.keyboard_button_opacity = pad_.KeyboardOpacity();
             settings.touch_layout = pad_.SaveLayout();
             lunanx::SavePlaybackPreferences(settings);
             wanted_ = true;
@@ -280,7 +292,13 @@ class TouchPad
     lunanx::input::GamepadState State() const
     {
         std::lock_guard lock(mutex_);
-        return state_;
+        auto state = state_;
+        if (std::chrono::steady_clock::now() < keyboard_until_)
+        {
+            state.buttons |= lunanx::input::kLeftShoulder | lunanx::input::kRightShoulder;
+            state.left_trigger = state.right_trigger = 255;
+        }
+        return state;
     }
 
   private:
@@ -297,6 +315,8 @@ class TouchPad
     const std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
     bool wanted_ = true, connected_ = false;
     mutable std::mutex mutex_;
+    // « ABC » was tapped: until then, State() holds the keyboard's chord.
+    std::chrono::steady_clock::time_point keyboard_until_ {};
     lunanx::input::GamepadState state_;
 };
 } // namespace lunaone::desktop

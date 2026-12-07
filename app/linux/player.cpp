@@ -3,6 +3,7 @@
 #include "fullscreen.hpp"
 #include "../desktop/sdl_controllers.hpp"
 #include "../desktop/touch_pad.hpp"
+#include "ui/game_keyboard.hpp"
 #include "artwork.hpp"
 #include "platform.hpp"
 #include "keyboard_mouse.hpp"
@@ -519,6 +520,8 @@ struct Presentation
     std::set<GdkEventSequence*> touch_fingers;
     GdkEventSequence* mouse_finger = nullptr;
     std::atomic<bool> pad_connected{false};
+    // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2).
+    std::uint64_t keyboard_revision = 0;
 
     // Keyboard and mouse go to the game once it shows, as on Luna's web client.
     bool Playing() const { return !launching.load() && frame != nullptr; }
@@ -821,6 +824,11 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         {
         case GDK_TOUCH_BEGIN:
             if (!player.Playing()) return TRUE;
+            // A finger on the on-screen keyboard types its key.
+            if (player.session.TapKeyboard(static_cast<float>(event->x), static_cast<float>(event->y),
+                                           static_cast<float>(gtk_widget_get_allocated_width(widget)),
+                                           static_cast<float>(gtk_widget_get_allocated_height(widget))))
+                break;
             LayoutTouch(player);
             if (player.touch->Begin(finger, static_cast<float>(event->x), static_cast<float>(event->y)))
                 player.touch_fingers.insert(event->sequence);
@@ -952,6 +960,12 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             CairoCanvas pad(cr);
             player.touch->Paint(pad);
         }
+        // The on-screen keyboard over both.
+        if (const auto keyboard = player.Playing() ? player.session.Keyboard() : std::nullopt)
+        {
+            CairoCanvas keys(cr);
+            lunanx::ui::PaintGameKeyboard(keys, *keyboard, static_cast<float>(width), static_cast<float>(height));
+        }
         if (std::exchange(player.updated, false)) ++player.displayed;
         return FALSE;
     })), &state);
@@ -984,6 +998,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             if (state.launching.load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
                 state.launch_answer = (pressed & lunanx::input::kA) ? 1 : 2;
             state.family = input.Family();
+            if (input.Connected()) session.SetControllerFamily(input.Family());
             session.SetControllerConnected(input.Connected());
             session.SetGamepad(state.overlay.Update(pad));
             std::this_thread::sleep_for(2ms);
@@ -1050,6 +1065,11 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             const bool relative = player.session.PointerRelative();
             if (!relative) player.freed = player.grab_refused = false;
             Capture(player, focused && relative && !player.freed && player.Playing());
+        }
+        if (const auto revision = player.session.KeyboardRevision(); revision != player.keyboard_revision)
+        {
+            player.keyboard_revision = revision;
+            gtk_widget_queue_draw(player.video);
         }
         if (player.touch)
         {

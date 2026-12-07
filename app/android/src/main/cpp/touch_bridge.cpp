@@ -77,12 +77,14 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nat
 // action: 0 a finger touches, 1 it moves, 2 it lifts, 3 the system took it;
 // `time` in seconds. Returns 1 when the finger landed on a control (or the
 // editor is open), 2 when show/hide was pressed, 4 when a button became held
-// (for the tap under the thumb), 8 when the editor opened, 16 when Done
-// closed it, after its size, opacity and layout were saved in the settings.
+// or « ABC » was tapped (for the tap under the thumb), 8 when the editor
+// opened, 16 when Done closed it, after its size, opacities and layout were
+// saved in the settings.
 extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nativeTouch(
     JNIEnv*, jclass, jint action, jint finger, jfloat x, jfloat y, jdouble time)
 {
-    std::lock_guard lock(pad_mutex);
+    std::unique_lock lock(pad_mutex);
+    bool keyboard = false;
     const auto before = touch_pad.State();
     const auto id = static_cast<std::uint64_t>(static_cast<std::uint32_t>(finger));
     jint result = 0;
@@ -99,6 +101,10 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nat
         switch (touch_pad.End(id, time))
         {
         case lunanx::input::TouchEvent::Toggled: result |= 2; break;
+        case lunanx::input::TouchEvent::Keyboard:
+            result |= 4;
+            keyboard = true;
+            break;
         case lunanx::input::TouchEvent::EditStarted: result |= 8; break;
         case lunanx::input::TouchEvent::EditFinished:
         {
@@ -106,6 +112,8 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nat
             auto settings = lunanx::LoadPlaybackPreferences();
             settings.touch_size = touch_pad.Size();
             settings.touch_opacity = touch_pad.Opacity();
+            settings.touch_toggle_opacity = touch_pad.ToggleOpacity();
+            settings.keyboard_button_opacity = touch_pad.KeyboardOpacity();
             settings.touch_layout = touch_pad.SaveLayout();
             if (!lunanx::SavePlaybackPreferences(settings))
                 lunanx::LogRuntimeEvent("android", "touch_layout_not_saved", "");
@@ -126,6 +134,11 @@ extern "C" JNIEXPORT jint JNICALL Java_app_lunacore_android_TouchGamepadView_nat
         result |= 4;
     if (touch != before)
         SendLocked();
+    // « ABC »: the game's on-screen keyboard opens or closes, once the
+    // controller is let go of.
+    lock.unlock();
+    if (keyboard)
+        lunaone::android::ToggleGameKeyboard();
     return result;
 }
 
@@ -156,6 +169,8 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_TouchGamepadView_nat
     touch_pad = TouchGamepad {};
     touch_pad.SetSize(settings.touch_size);
     touch_pad.SetOpacity(settings.touch_opacity);
+    touch_pad.SetKeyboardButton(settings.virtual_keyboard && settings.keyboard_button);
+    touch_pad.SetButtonOpacities(settings.touch_toggle_opacity, settings.keyboard_button_opacity);
     touch_pad.LoadLayout(settings.touch_layout);
 }
 
@@ -206,7 +221,8 @@ extern "C" JNIEXPORT jfloat JNICALL Java_app_lunacore_android_TouchGamepadView_n
 }
 
 // Per shape: kind, x, y, w, h, pressed, knob x, knob y, D-pad bits,
-// selected, role (0 control, 1 editor button or text, 2 Done), hidden in game.
+// selected, role (0 control, 1 editor button or text, 2 Done), hidden in
+// game, own opacity in percent (show/hide and « ABC ») or -1.
 extern "C" JNIEXPORT jfloatArray JNICALL Java_app_lunacore_android_TouchGamepadView_nativeShapes(JNIEnv* env, jclass)
 {
     std::vector<float> values;
@@ -216,7 +232,8 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_app_lunacore_android_TouchGamepadV
             values.insert(values.end(), {static_cast<float>(shape.kind), shape.x, shape.y, shape.w, shape.h,
                                          shape.pressed ? 1.0f : 0.0f, shape.knob_x, shape.knob_y,
                                          static_cast<float>(shape.dpad), shape.selected ? 1.0f : 0.0f,
-                                         static_cast<float>(shape.role), shape.masked ? 1.0f : 0.0f});
+                                         static_cast<float>(shape.role), shape.masked ? 1.0f : 0.0f,
+                                         static_cast<float>(shape.opacity)});
     }
     auto array = env->NewFloatArray(static_cast<jsize>(values.size()));
     if (array && !values.empty())

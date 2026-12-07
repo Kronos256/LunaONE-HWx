@@ -17,6 +17,8 @@ import android.view.WindowInsets;
 import android.widget.Button;
 
 final class TvUi {
+    // « Taille du texte » : every text of the app smaller or larger, 0.8 to 1.3.
+    static float textScale = 1f;
 
     private TvUi() {}
 

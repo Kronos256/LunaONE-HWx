@@ -97,6 +97,7 @@ public final class MainActivity extends Activity {
     private static native String nativeDownloadUpdate(String path);
     private static native void nativeSetDisplay(int height, int refresh);
     private static native boolean nativeVirtualKeyboard();
+    private static native int nativeTextSize();
     private static native String[] nativeShortcutNotes(int vendor);
     private static native int nativeControllerOptions();
     private static native void nativeLog(String event, String detail);
@@ -260,6 +261,7 @@ public final class MainActivity extends Activity {
         hideSystemBars();
         try {
             nativeConfigure(new File(getFilesDir(), "engine").getAbsolutePath());
+            TvUi.textScale = nativeTextSize() / 100f;
             TouchGamepadView.nativeSetTouchScreen(touchScreen());
             reportDisplay();
             markets = nativeMarkets();
@@ -331,7 +333,7 @@ public final class MainActivity extends Activity {
     private TextView text(String label, int size, int color) {
         TextView view = new TextView(this);
         view.setText(label);
-        view.setTextSize(size);
+        view.setTextSize(size * TvUi.textScale);
         view.setTextColor(color);
         return view;
     }
@@ -342,7 +344,7 @@ public final class MainActivity extends Activity {
         view.setAllCaps(false);
         if (tv) TvUi.focusable(view);
         TvUi.button(view, primary, getResources().getDisplayMetrics().density);
-        view.setTextSize(tv ? 17 : 15);
+        view.setTextSize((tv ? 17 : 15) * TvUi.textScale);
         view.setOnClickListener(v -> action.run());
         return view;
     }
@@ -539,7 +541,7 @@ public final class MainActivity extends Activity {
                     View view = super.getView(position, convertView, parent);
                     if (view instanceof TextView label) {
                         label.setTextColor(INK);
-                        label.setTextSize(tv ? 18 : 16);
+                        label.setTextSize((tv ? 18 : 16) * TvUi.textScale);
                     }
                     return view;
                 }
@@ -799,6 +801,7 @@ public final class MainActivity extends Activity {
                 try {
                     if (!nativeSelectPlaybackChoice(choice, value, Build.VERSION.SDK_INT >= 29))
                         setStatus("Impossible d’enregistrer les réglages vidéo.");
+                    TvUi.textScale = nativeTextSize() / 100f;
                 } catch (RuntimeException failure) {
                     setStatus(failure.getMessage());
                 }
@@ -1125,7 +1128,7 @@ public final class MainActivity extends Activity {
         view.setText(label);
         view.setAllCaps(false);
         view.setTextColor(Color.WHITE);
-        view.setTextSize(tv ? 17 : 15);
+        view.setTextSize((tv ? 17 : 15) * TvUi.textScale);
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setStateListAnimator(null);
         view.setPadding(dp(22), 0, dp(22), 0);
@@ -1247,6 +1250,8 @@ public final class MainActivity extends Activity {
             touchPad.setVisibility(View.GONE);
             player.addView(touchPad, new FrameLayout.LayoutParams(-1, -1));
         }
+        // The on-screen keyboard (L1 + L2 + R1 + R2) over everything else.
+        player.addView(new GameKeyboardView(this, () -> controllerVendor), new FrameLayout.LayoutParams(-1, -1));
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 if (active != job || job.cancelled || surfaceStarted) return;

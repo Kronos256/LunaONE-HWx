@@ -57,9 +57,10 @@ std::uint16_t DpadDirections(const TouchShape& shape, float x, float y)
 }
 
 // The parts of the controller the editor moves one by one, by their name in
-// the saved layout.
-constexpr std::array<std::string_view, 11> kGroups {"lt", "lb", "rt", "rb", "dpad", "lstick", "l3",
-                                                    "abxy", "rstick", "r3", "menu"};
+// the saved layout. A, B, X and Y are parts of their own, and so are the
+// show/hide and « ABC » buttons.
+constexpr std::array<std::string_view, 16> kGroups {"lt", "lb",     "rt", "rb", "dpad", "lstick", "l3",     "y",
+                                                    "x",  "b",      "a",  "rstick", "r3", "menu", "toggle", "abc"};
 enum Group
 {
     kGroupLT,
@@ -69,11 +70,26 @@ enum Group
     kGroupDpad,
     kGroupLeftStick,
     kGroupL3,
-    kGroupFace,
+    kGroupY,
+    kGroupX,
+    kGroupB,
+    kGroupA,
     kGroupRightStick,
     kGroupR3,
-    kGroupMenu
+    kGroupMenu,
+    kGroupToggle,
+    kGroupKeyboard
 };
+// Show/hide and « ABC » move and resize, but are never hidden: show/hide
+// leads to the editor, and the settings hide « ABC ».
+bool Hideable(int group)
+{
+    return group >= 0 && group != kGroupToggle && group != kGroupKeyboard;
+}
+// In the editor, a button at 0 % still shows enough to be found and moved.
+constexpr int kEditorButtonOpacity = 30;
+// Layouts saved before V1.3 moved and hid A, B, X and Y together, as "abxy".
+constexpr std::string_view kLegacyFace = "abxy";
 // A part is a fifth to twice its usual size.
 constexpr int kMinScale = 20, kMaxScale = 200;
 
@@ -187,6 +203,7 @@ bool TouchGamepad::Customized() const
 
 void TouchGamepad::LoadLayout(const std::string& text)
 {
+    static_assert(sizeof(hidden_) / sizeof(hidden_[0]) == kGroups.size());
     custom_.clear();
     hidden_.fill(false);
     std::string_view rest = text;
@@ -202,9 +219,13 @@ void TouchGamepad::LoadLayout(const std::string& text)
             while (!names.empty())
             {
                 const auto comma = names.find(',');
-                const auto found = std::ranges::find(kGroups, names.substr(0, comma));
-                if (found != kGroups.end())
+                const auto name = names.substr(0, comma);
+                const auto found = std::ranges::find(kGroups, name);
+                if (found != kGroups.end() && Hideable(static_cast<int>(found - kGroups.begin())))
                     hidden_[static_cast<std::size_t>(found - kGroups.begin())] = true;
+                if (name == kLegacyFace)
+                    for (const int face : {kGroupY, kGroupX, kGroupB, kGroupA})
+                        hidden_[static_cast<std::size_t>(face)] = true;
                 names = comma == std::string_view::npos ? std::string_view() : names.substr(comma + 1);
             }
             continue;
@@ -213,7 +234,10 @@ void TouchGamepad::LoadLayout(const std::string& text)
         const auto equals = entry.find('=');
         if (equals == std::string_view::npos || equals < 3 || (entry[0] != 'w' && entry[0] != 't') || entry[1] != '-')
             continue;
-        if (std::ranges::find(kGroups, entry.substr(2, equals - 2)) == kGroups.end())
+        // "abxy" stays as it is until Arrange shares it out between the
+        // four buttons.
+        const auto part = entry.substr(2, equals - 2);
+        if (std::ranges::find(kGroups, part) == kGroups.end() && part != kLegacyFace)
             continue;
         const auto values = entry.substr(equals + 1);
         const auto first = values.find(',');
@@ -305,10 +329,10 @@ void TouchGamepad::Arrange()
     add(Control::DPad, Kind::DPad, lx(41), y(37), 19, 12.5f, "", 0, 0, kGroupDpad);
     add(Control::Stick, Kind::Stick, lx(51), y(76), 17, 7.5f, "", 0, 1, kGroupLeftStick);
     add(Control::Button, Kind::Circle, lx(25), y(84), 7, 0, "LS", kLeftThumb, 0, kGroupL3);
-    add(Control::Face, Kind::Circle, rx(35), y(23), 6.8f, 0, "Y", kY, 0, kGroupFace);
-    add(Control::Face, Kind::Circle, rx(49), y(37), 6.8f, 0, "X", kX, 0, kGroupFace);
-    add(Control::Face, Kind::Circle, rx(21), y(37), 6.8f, 0, "B", kB, 0, kGroupFace);
-    add(Control::Face, Kind::Circle, rx(35), y(51), 6.8f, 0, "A", kA, 0, kGroupFace);
+    add(Control::Face, Kind::Circle, rx(35), y(23), 6.8f, 0, "Y", kY, 0, kGroupY);
+    add(Control::Face, Kind::Circle, rx(49), y(37), 6.8f, 0, "X", kX, 0, kGroupX);
+    add(Control::Face, Kind::Circle, rx(21), y(37), 6.8f, 0, "B", kB, 0, kGroupB);
+    add(Control::Face, Kind::Circle, rx(35), y(51), 6.8f, 0, "A", kA, 0, kGroupA);
     add(Control::Stick, Kind::Stick, rx(36), y(76), 17, 7.5f, "", 0, 2, kGroupRightStick);
     add(Control::Button, Kind::Circle, rx(10), y(85), 7, 0, "RS", kRightThumb, 0, kGroupR3);
     // View and Menu sit between the sticks when there is room (a phone on its
@@ -318,48 +342,70 @@ void TouchGamepad::Arrange()
     const float menu_y = narrow ? y(24) : y(84);
     add(Control::Button, Kind::Circle, centre - 7.5f * unit, menu_y, 5.5f, 0, "<", kBack, 0, kGroupMenu);
     add(Control::Button, Kind::Circle, centre + 7.5f * unit, menu_y, 5.5f, 0, ">", kStart, 0, kGroupMenu);
+    // Show/hide: small, at the top of the screen, clear of the game's
+    // corners, and as large whatever the size setting so that it stays easy
+    // to find. Beside it, « ABC » opens the on-screen keyboard. Show/hide
+    // comes last, so that it is drawn over the rest.
+    if (keyboard_button_)
+        add(Control::Keyboard, Kind::Pill, centre + 16 * base, top + 5 * base, 11 * base / unit, 5.2f * base / unit,
+            "ABC", 0, 0, kGroupKeyboard);
+    add(Control::Toggle, Kind::Toggle, centre, top + 5 * base, 3.6f * base / unit, 0, "", 0, 0, kGroupToggle);
 
-    // The parts moved or resized in the editor, kept whole on screen.
-    for (int group = 0; group < static_cast<int>(kGroups.size()); ++group)
-    {
-        const auto found = custom_.find(Key(group));
-        if (found == custom_.end())
-            continue;
+    // Moves the items of one part to a placement, kept whole on screen.
+    const auto place = [&](std::vector<Item>& list, const auto& member, const Placement& placement) {
         float anchor_x = 0, anchor_y = 0, extent_x = 0, extent_y = 0;
         int count = 0;
-        for (const auto& item : items)
-            if (item.group == group)
+        for (const auto& item : list)
+            if (member(item))
             {
                 anchor_x += item.shape.x;
                 anchor_y += item.shape.y;
                 ++count;
             }
         if (count == 0)
-            continue;
+            return;
         anchor_x /= static_cast<float>(count);
         anchor_y /= static_cast<float>(count);
-        for (const auto& item : items)
-            if (item.group == group)
+        for (const auto& item : list)
+            if (member(item))
             {
                 float reach_x = 0, reach_y = 0;
                 Reach(item.shape, reach_x, reach_y);
                 extent_x = std::max(extent_x, std::abs(item.shape.x - anchor_x) + reach_x);
                 extent_y = std::max(extent_y, std::abs(item.shape.y - anchor_y) + reach_y);
             }
-        const float s = static_cast<float>(found->second.scale) / 100;
-        float x = left + (right - left) * static_cast<float>(found->second.x) / 10000;
-        float y_at = top + (bottom - top) * static_cast<float>(found->second.y) / 10000;
+        const float s = static_cast<float>(placement.scale) / 100;
+        float x = left + (right - left) * static_cast<float>(placement.x) / 10000;
+        float y_at = top + (bottom - top) * static_cast<float>(placement.y) / 10000;
         x = right - left > 2 * extent_x * s ? std::clamp(x, left + extent_x * s, right - extent_x * s) : centre;
         y_at = bottom - top > 2 * extent_y * s ? std::clamp(y_at, top + extent_y * s, bottom - extent_y * s)
                                                : (top + bottom) / 2;
-        for (auto& item : items)
-            if (item.group == group)
+        for (auto& item : list)
+            if (member(item))
             {
                 item.shape.x = x + (item.shape.x - anchor_x) * s;
                 item.shape.y = y_at + (item.shape.y - anchor_y) * s;
                 item.shape.w *= s;
                 item.shape.h *= s;
             }
+    };
+    // A layout saved when A, B, X and Y moved together: each button takes
+    // the place and size it had in that block, as a part of its own.
+    if (const auto legacy = custom_.find((Wide() ? "w-" : "t-") + std::string(kLegacyFace)); legacy != custom_.end())
+    {
+        auto moved = items;
+        place(moved, [](const Item& item) { return item.control == Control::Face; }, legacy->second);
+        for (const auto& item : moved)
+            if (item.control == Control::Face && !custom_.contains(Key(item.group)))
+                custom_[Key(item.group)] = PlacementAt(item.shape.x, item.shape.y, legacy->second.scale);
+        custom_.erase(legacy);
+    }
+    // The parts moved or resized in the editor.
+    for (int group = 0; group < static_cast<int>(kGroups.size()); ++group)
+    {
+        const auto found = custom_.find(Key(group));
+        if (found != custom_.end())
+            place(items, [group](const Item& item) { return item.group == group; }, found->second);
     }
 
     const auto tool = [&](Control control, Kind kind, float x, float y_at, float w, float h, std::string label,
@@ -376,14 +422,7 @@ void TouchGamepad::Arrange()
         item.button = static_cast<std::uint16_t>(which);
         items.push_back(std::move(item));
     };
-    if (!editing_)
-    {
-        // Show/hide: small, at the top of the screen, clear of the game's
-        // corners, and as large whatever the size setting so that it stays
-        // easy to find.
-        add(Control::Toggle, Kind::Toggle, centre, top + 5 * base, 3.6f * base / unit, 0, "", 0, 0, -1);
-    }
-    else
+    if (editing_)
     {
         // The editor: two lines of help, − size +, − opacity +, then Reset and
         // Done, at the usual size whatever the size setting. At the top of the
@@ -391,22 +430,27 @@ void TouchGamepad::Arrange()
         // held upright), otherwise between the two halves, under the shoulder
         // buttons.
         // With a part selected, the last row hides or shows it; otherwise it
-        // resets everything.
+        // resets everything. Show/hide and « ABC » selected, the opacity row
+        // is theirs.
         const bool part = selected_ >= 0;
         const auto reset = part ? Tr(hidden_[static_cast<std::size_t>(selected_)] ? "Afficher" : "Masquer")
                                 : Tr("Réinitialiser");
         const auto done = Tr("Terminé");
         const int percent = selected_ < 0 ? size_ : PlacementOf(selected_).scale;
+        const int shown_opacity = selected_ == kGroupToggle     ? toggle_opacity_
+                                  : selected_ == kGroupKeyboard ? keyboard_opacity_
+                                                                : opacity_;
         const auto width_of = [](const std::string& label) { return std::clamp(Characters(label) * 2.4f + 9, 22.0f, 48.0f); };
         const float reset_width = width_of(reset), done_width = width_of(done);
         // As wide whichever label the last row shows, so that the panel keeps
         // its size when a part is selected.
         const float first_width = std::max({width_of(Tr("Réinitialiser")), width_of(Tr("Masquer")), width_of(Tr("Afficher"))});
         const float widest = std::max(12 + 30 + 12 + 2 * 4.0f, first_width + done_width + 3);
-        const bool above = band - top >= 52 * base;
+        // Above, it starts under show/hide and « ABC ».
+        const bool above = band - top >= 61 * base;
         const float room = above ? right - left : right - left - 2 * 62 * unit;
         const float t = std::clamp(room / (widest + 4), 0.5f, base);
-        const float top_of = above ? top + 2 * t : band + 17 * unit;
+        const float top_of = above ? top + 11 * base : band + 17 * unit;
         const auto line = [&](float at, const char* french) {
             tool(Control::None, Kind::Text, centre, top_of + at * t, std::max(room, 60 * t) - 2 * t, 3.4f * t, Tr(french), 0,
                  TouchShape::Role::Tool);
@@ -422,10 +466,11 @@ void TouchGamepad::Arrange()
             pill(more, "+", centre + 25 * t, y_at, 12, TouchShape::Role::Tool);
         };
         stepper(kSmaller, kLarger, Tr("Taille") + " " + std::to_string(percent) + " %", 16.5f);
-        stepper(kFainter, kStronger, Tr("Opacité") + " " + std::to_string(opacity_) + " %", 28.5f);
+        stepper(kFainter, kStronger, Tr("Opacité") + " " + std::to_string(shown_opacity) + " %", 28.5f);
         const float pair = reset_width + done_width + 3;
-        pill(part ? kHide : kReset, reset, centre - pair * t / 2 + reset_width * t / 2, 41, reset_width,
-             TouchShape::Role::Tool);
+        if (!part || Hideable(selected_))
+            pill(part ? kHide : kReset, reset, centre - pair * t / 2 + reset_width * t / 2, 41, reset_width,
+                 TouchShape::Role::Tool);
         pill(kDone, done, centre + pair * t / 2 - done_width * t / 2, 41, done_width, TouchShape::Role::Primary);
     }
     items_ = std::move(items);
@@ -521,7 +566,8 @@ std::size_t TouchGamepad::NearestFace(float x, float y, std::size_t fallback) co
     float best_score = 1.6f;
     for (std::size_t i = 0; i < items_.size(); ++i)
     {
-        if (items_[i].control != Control::Face)
+        // A finger slides on to the buttons shown in game only.
+        if (items_[i].control != Control::Face || items_[i].shape.masked)
             continue;
         const auto& s = items_[i].shape;
         const float score = std::hypot(x - s.x, y - s.y) / s.w;
@@ -565,21 +611,22 @@ TouchGamepad::Placement TouchGamepad::PlacementOf(int group) const
     // Where it is now, at its usual size.
     float x = 0, y = 0;
     Anchor(group, x, y);
-    const float left = safe_left_, right = width_ - safe_right_, top = safe_top_, bottom = height_ - safe_bottom_;
-    Placement placement;
-    placement.x = static_cast<int>(std::lround(std::clamp((x - left) / std::max(1.0f, right - left), 0.0f, 1.0f) * 10000));
-    placement.y = static_cast<int>(std::lround(std::clamp((y - top) / std::max(1.0f, bottom - top), 0.0f, 1.0f) * 10000));
-    return placement;
+    return PlacementAt(x, y, 100);
 }
 
-void TouchGamepad::Place(int group, float x, float y, int scale)
+TouchGamepad::Placement TouchGamepad::PlacementAt(float x, float y, int scale) const
 {
     const float left = safe_left_, right = width_ - safe_right_, top = safe_top_, bottom = height_ - safe_bottom_;
     Placement placement;
     placement.x = static_cast<int>(std::lround(std::clamp((x - left) / std::max(1.0f, right - left), 0.0f, 1.0f) * 10000));
     placement.y = static_cast<int>(std::lround(std::clamp((y - top) / std::max(1.0f, bottom - top), 0.0f, 1.0f) * 10000));
     placement.scale = std::clamp(scale, kMinScale, kMaxScale);
-    custom_[Key(group)] = placement;
+    return placement;
+}
+
+void TouchGamepad::Place(int group, float x, float y, int scale)
+{
+    custom_[Key(group)] = PlacementAt(x, y, scale);
     Arrange();
 }
 
@@ -623,6 +670,16 @@ void TouchGamepad::Act(int which)
     case kFainter:
     case kStronger:
     {
+        if (selected_ == kGroupToggle || selected_ == kGroupKeyboard)
+        {
+            // Show/hide or « ABC », down to 0 %.
+            int& value = selected_ == kGroupToggle ? toggle_opacity_ : keyboard_opacity_;
+            const auto at = std::ranges::find(kTouchButtonOpacities, value) - kTouchButtonOpacities.begin();
+            const auto next = std::clamp<std::ptrdiff_t>(at + (which == kStronger ? 1 : -1), 0,
+                                                         static_cast<std::ptrdiff_t>(kTouchButtonOpacities.size()) - 1);
+            value = kTouchButtonOpacities[static_cast<std::size_t>(next)];
+            break;
+        }
         // The whole controller, through the opacities the settings offer.
         const auto at = std::ranges::find(kTouchOpacities, opacity_) - kTouchOpacities.begin();
         const auto next = std::clamp<std::ptrdiff_t>(at + (which == kStronger ? 1 : -1), 0,
@@ -631,7 +688,7 @@ void TouchGamepad::Act(int which)
         break;
     }
     case kHide:
-        if (selected_ >= 0)
+        if (Hideable(selected_))
             hidden_[static_cast<std::size_t>(selected_)] = !hidden_[static_cast<std::size_t>(selected_)];
         break;
     case kReset:
@@ -642,6 +699,7 @@ void TouchGamepad::Act(int which)
             it = it->first.starts_with(Wide() ? "w-" : "t-") ? custom_.erase(it) : std::next(it);
         size_ = 100;
         opacity_ = 60;
+        toggle_opacity_ = keyboard_opacity_ = 60;
         selected_ = -1;
         break;
     case kDone:
@@ -727,9 +785,13 @@ void TouchGamepad::Track(Finger& finger, float x, float y)
         if (finger.on_face)
             finger.face = face;
     }
-    else if (item.control == Control::Toggle && std::hypot(x - item.shape.x, y - item.shape.y) > item.shape.w * 2)
+    else if (Holdable(item))
     {
-        finger.strayed = true;
+        // Leaving the button cancels its tap and its long press.
+        const float dx = std::abs(x - item.shape.x), dy = std::abs(y - item.shape.y);
+        const bool away = item.control == Control::Toggle ? std::hypot(dx, dy) > item.shape.w * 2
+                                                          : dx > item.shape.w / 2 + item.shape.h || dy > item.shape.h * 1.5f;
+        finger.strayed = finger.strayed || away;
     }
 }
 
@@ -798,16 +860,22 @@ TouchEvent TouchGamepad::End(std::uint64_t finger, double now)
     const Finger lifted = found->second;
     fingers_.erase(found);
     const auto& item = items_[lifted.item];
-    if (item.control != Control::Toggle || lifted.strayed ||
-        std::hypot(lifted.x - item.shape.x, lifted.y - item.shape.y) > item.shape.w * 2)
+    if (!Holdable(item) || lifted.strayed)
         return TouchEvent::None;
     if (now - lifted.since >= kHoldSeconds)
     {
         StartEditing();
         return TouchEvent::EditStarted;
     }
+    if (item.control == Control::Keyboard)
+        return TouchEvent::Keyboard;
     SetVisible(!visible_);
     return TouchEvent::Toggled;
+}
+
+bool TouchGamepad::Holdable(const Item& item) const
+{
+    return item.control == Control::Toggle || item.control == Control::Keyboard;
 }
 
 bool TouchGamepad::Hold(double now)
@@ -815,7 +883,7 @@ bool TouchGamepad::Hold(double now)
     if (editing_)
         return false;
     for (const auto& [id, finger] : fingers_)
-        if (items_[finger.item].control == Control::Toggle && !finger.strayed && now - finger.since >= kHoldSeconds)
+        if (Holdable(items_[finger.item]) && !finger.strayed && now - finger.since >= kHoldSeconds)
         {
             StartEditing();
             return true;
@@ -838,6 +906,24 @@ void TouchGamepad::Cancel()
     fingers_.clear();
     tool_fingers_.clear();
     drag_.active = pinch_.active = false;
+}
+
+void TouchGamepad::SetKeyboardButton(bool shown)
+{
+    if (shown == keyboard_button_)
+        return;
+    keyboard_button_ = shown;
+    fingers_.clear();
+    if (laid_out_)
+        Arrange();
+}
+
+void TouchGamepad::SetButtonOpacities(int toggle, int keyboard)
+{
+    if (std::ranges::find(kTouchButtonOpacities, toggle) != kTouchButtonOpacities.end())
+        toggle_opacity_ = toggle;
+    if (std::ranges::find(kTouchButtonOpacities, keyboard) != kTouchButtonOpacities.end())
+        keyboard_opacity_ = keyboard;
 }
 
 void TouchGamepad::SetVisible(bool visible)
@@ -881,6 +967,7 @@ GamepadState TouchGamepad::State() const
             (item.side == 1 ? state.left_y : state.right_y) = Axis(-dy);
             break;
         }
+        case Control::Keyboard:
         case Control::Toggle:
         case Control::Tool:
         case Control::None:
@@ -899,6 +986,11 @@ std::vector<TouchShape> TouchGamepad::Shapes() const
         auto shape = item.shape;
         shape.knob_x = shape.x;
         shape.knob_y = shape.y;
+        if (item.control == Control::Toggle || item.control == Control::Keyboard)
+        {
+            const int own = item.control == Control::Toggle ? toggle_opacity_ : keyboard_opacity_;
+            shape.opacity = editing_ ? std::max(own, kEditorButtonOpacity) : own;
+        }
         if (editing_)
         {
             shape.selected = item.group >= 0 && item.group == selected_;

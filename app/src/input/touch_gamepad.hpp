@@ -26,6 +26,9 @@ GamepadState MergeGamepads(const GamepadState& a, const GamepadState& b);
 inline constexpr std::array<int, 11> kTouchSizes {20, 30, 40, 50, 60, 70, 80, 90, 100, 120, 140};
 // Its opacities, in percent: from barely visible to solid.
 inline constexpr std::array<int, 7> kTouchOpacities {5, 10, 20, 40, 60, 80, 100};
+// Opacities of the show/hide and « ABC » buttons, in percent. At 0 % they
+// are out of sight but still answer a finger.
+inline constexpr std::array<int, 8> kTouchButtonOpacities {0, 5, 10, 20, 40, 60, 80, 100};
 
 struct TouchShape
 {
@@ -51,10 +54,15 @@ struct TouchShape
     // Editor: its own buttons and text are drawn fully opaque, whatever the
     // opacity setting; Primary (Done) stands out in colour.
     enum class Role { Control, Tool, Primary } role = Role::Control;
+    // The show/hide and « ABC » buttons: their own opacity, in percent, which
+    // replaces the controller's (never below 30 % in the editor). -1 for the
+    // other shapes.
+    int opacity = -1;
 };
 
-// What a lifted finger did.
-enum class TouchEvent { None, Toggled, EditStarted, EditFinished };
+// What a lifted finger did. Keyboard: « ABC » was tapped, so the player opens
+// or closes the on-screen keyboard.
+enum class TouchEvent { None, Toggled, EditStarted, EditFinished, Keyboard };
 
 class TouchGamepad
 {
@@ -89,12 +97,13 @@ class TouchGamepad
     // every touch is the editor's.
     bool Begin(std::uint64_t finger, float x, float y, double now = 0);
     void Move(std::uint64_t finger, float x, float y);
-    // The finger lifts. A tap on show/hide toggles Visible(); held for
-    // kHoldSeconds, it opens the editor; Done closes the editor, after which
-    // Size(), Opacity() and SaveLayout() hold what to keep.
+    // The finger lifts. A tap on show/hide toggles Visible(), a tap on « ABC »
+    // returns Keyboard; either held for kHoldSeconds opens the editor. Done
+    // closes the editor, after which Size(), Opacity(), ToggleOpacity(),
+    // KeyboardOpacity() and SaveLayout() hold what to keep.
     TouchEvent End(std::uint64_t finger, double now = 0);
     // Called a moment after a finger landed, so that the editor opens while
-    // show/hide is still held. True when it opened.
+    // show/hide or « ABC » is still held. True when it opened.
     bool Hold(double now);
     // The system took this finger: it lets go without pressing show/hide.
     void Drop(std::uint64_t finger);
@@ -106,6 +115,15 @@ class TouchGamepad
     bool Hits(float x, float y) const;
 
     bool Visible() const { return visible_; }
+    // The « ABC » button beside show/hide, which opens and closes the
+    // on-screen keyboard during a game (TouchEvent::Keyboard). Shown unless
+    // the keyboard or the button is turned off in the settings.
+    void SetKeyboardButton(bool shown);
+    // The opacities of show/hide and « ABC », each one of
+    // kTouchButtonOpacities. The editor changes them too.
+    void SetButtonOpacities(int toggle, int keyboard);
+    int ToggleOpacity() const { return toggle_opacity_; }
+    int KeyboardOpacity() const { return keyboard_opacity_; }
     // Hiding the controller lets go of everything it held.
     void SetVisible(bool visible);
 
@@ -121,7 +139,7 @@ class TouchGamepad
     float Unit() const { return unit_; }
 
   private:
-    enum class Control { None, Button, Trigger, DPad, Face, Stick, Toggle, Tool };
+    enum class Control { None, Button, Trigger, DPad, Face, Stick, Toggle, Tool, Keyboard };
     enum Tool { kSmaller = 1, kLarger, kFainter, kStronger, kHide, kReset, kDone };
     struct Item
     {
@@ -165,6 +183,8 @@ class TouchGamepad
     void StickVector(const Item& item, const Finger& finger, float& dx, float& dy) const;
     static void StickOutput(const Item& item, float& dx, float& dy);
     std::size_t NearestFace(float x, float y, std::size_t fallback) const;
+    // Show/hide or « ABC »: a tap does something, a long press opens the editor.
+    bool Holdable(const Item& item) const;
 
     // Editor.
     bool Wide() const;
@@ -172,6 +192,8 @@ class TouchGamepad
     // A part's centre, now.
     void Anchor(int group, float& x, float& y) const;
     Placement PlacementOf(int group) const;
+    // A point on screen as a placement: its share of the safe area.
+    Placement PlacementAt(float x, float y, int scale) const;
     void Place(int group, float x, float y, int scale);
     void Act(int tool);
     void EditMove(std::uint64_t finger, float x, float y);
@@ -180,6 +202,9 @@ class TouchGamepad
     std::map<std::uint64_t, Finger> fingers_;
     float unit_ = 4;
     bool visible_ = true;
+    bool keyboard_button_ = true;
+    int toggle_opacity_ = 60;
+    int keyboard_opacity_ = 60;
 
     // The last Layout call.
     float width_ = 0, height_ = 0, safe_left_ = 0, safe_top_ = 0, safe_right_ = 0, safe_bottom_ = 0, max_unit_ = 0;
@@ -189,7 +214,7 @@ class TouchGamepad
     // "w-dpad" (screen on its side) or "t-dpad" (upright) → placement.
     std::map<std::string, Placement> custom_;
     // Parts hidden in game, in both orientations, by their index.
-    std::array<bool, 11> hidden_ {};
+    std::array<bool, 16> hidden_ {};
 
     bool editing_ = false;
     int selected_ = -1;

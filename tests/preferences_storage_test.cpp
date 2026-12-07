@@ -66,6 +66,35 @@ int main()
     assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().dpad_as_stick);
     loaded.dpad_as_stick = false;
     assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().dpad_as_stick);
+    // The « ABC » button of the on-screen controller, shown unless hidden.
+    assert(LoadPlaybackPreferences().keyboard_button);
+    loaded.keyboard_button = false;
+    assert(SavePlaybackPreferences(loaded) && !LoadPlaybackPreferences().keyboard_button &&
+           LoadPlaybackPreferences().virtual_keyboard == loaded.virtual_keyboard);
+    loaded.keyboard_button = true;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_button);
+    // The opacities of show/hide and « ABC », 60 % unless changed, down to 0 %.
+    assert(LoadPlaybackPreferences().touch_toggle_opacity == 60 && LoadPlaybackPreferences().keyboard_button_opacity == 60);
+    loaded.touch_toggle_opacity = 0;
+    loaded.keyboard_button_opacity = 20;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().touch_toggle_opacity == 0 &&
+           LoadPlaybackPreferences().keyboard_button_opacity == 20 && LoadPlaybackPreferences().keyboard_button);
+    loaded.keyboard_button_opacity = 33;
+    assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_button_opacity == 20);
+    loaded.touch_toggle_opacity = loaded.keyboard_button_opacity = 60;
+    assert(SavePlaybackPreferences(loaded));
+    // The size of the text, 100 % unless changed.
+    assert(LoadPlaybackPreferences().text_size == 100);
+    loaded.text_size = 120;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().text_size == 120);
+    loaded.text_size = 90;
+    assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().text_size == 90);
+    loaded.text_size = 120;
+    assert(SavePlaybackPreferences(loaded));
+    loaded.text_size = 115;
+    assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().text_size == 120);
+    loaded.text_size = 100;
+    assert(SavePlaybackPreferences(loaded));
     loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.

@@ -48,7 +48,7 @@ final class TouchGamepadView extends View {
 
     private static final int CIRCLE = 0, PILL = 1, DPAD = 2, STICK = 3, TOGGLE = 4, TEXT = 5;
     private static final int UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8;
-    private static final int VALUES = 12;
+    private static final int VALUES = 13;
     // The editor: the part being moved, and its Done button.
     private static final int SELECTION = 0xff4cc2ff, PRIMARY = 0xf26b4df2, TOOL_FILL = 0xb8000000;
 
@@ -81,7 +81,7 @@ final class TouchGamepadView extends View {
         setHapticFeedbackEnabled(true);
     }
 
-    // 0.05 to 1. The show/hide button stays faintly visible, so it can always be found.
+    // 0.05 to 1, for the controls. Show/hide and « ABC » have their own opacity.
     void setOpacity(float value) {
         nativeSetOpacity(Math.round(Math.max(0.05f, Math.min(1f, value)) * 100));
         invalidate();
@@ -184,7 +184,6 @@ final class TouchGamepadView extends View {
         float controls = editing ? Math.max(opacity, 0.2f) : opacity;
         float unit = nativeUnit();
         float line = Math.max(1f, unit * 0.45f);
-        boolean visible = nativeVisible();
         glyph.setStrokeWidth(line);
         for (int i = 0; i + VALUES - 1 < shapes.length; i += VALUES) {
             int kind = (int) shapes[i];
@@ -196,10 +195,11 @@ final class TouchGamepadView extends View {
             int role = (int) shapes[i + 10];
             // A part hidden in game shows faintly in the editor.
             float masked = shapes[i + 11] != 0 ? 0.3f : 1f;
+            // Show/hide and « ABC » have their own opacity, down to 0 %.
+            float own = shapes[i + 12];
             String label = i / VALUES < labels.length && labels[i / VALUES] != null ? labels[i / VALUES] : "";
-            // The show/hide button stays discreet, and never fades out of sight;
-            // the editor's own buttons are always fully visible.
-            float alpha = role != 0 ? 1f : kind == TOGGLE ? (visible ? Math.max(opacity, 0.35f) : 0.4f) : controls * masked;
+            // The editor's own buttons are always fully visible.
+            float alpha = role != 0 ? 1f : own >= 0 ? own / 100f * masked : controls * masked;
             boolean lit = pressed && kind != DPAD && kind != STICK;
             int base = role == 2 ? PRIMARY : role == 1 ? TOOL_FILL : color(0, 0.55f * alpha);
             fill.setColor(lit ? color(255, 0.55f * alpha) : base);

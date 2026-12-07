@@ -6,6 +6,7 @@
 // screen with AppKit (app/apple/macos_catalog.mm).
 #pragma once
 
+#include "core/playback_preferences.hpp"
 #include "core/update_check.hpp"
 #include "input/controller_labels.hpp"
 #include "input/luna_input_encoder.hpp"
@@ -173,7 +174,7 @@ class LibraryScene
         std::function<void(int)> action;
     };
     // A row of the settings screen: 0 choice with a list of values, 1 switch,
-    // 2 action, 3 note.
+    // 2 action, 3 note, 4 sub-heading.
     struct SettingsEntry
     {
         std::string title, value;
@@ -199,7 +200,12 @@ class LibraryScene
     void Image(Box box, const std::string& address, float radius = 0, float opacity = 1, bool fit = false);
     void Icon(Box box, const std::string& name, std::uint32_t color);
     void Clickable(Box box, std::function<void(int)> action);
+    // Text measured as Label draws it, at the text size setting.
     float Width(const std::string& text, float size, Font font);
+    float TextHeight(const std::string& text, float size, Font font, float width);
+    // A thin scrollbar at `x`, from `top`, `height` high: the thumb shows the
+    // share of the list on screen and where it is. Nothing when all of it fits.
+    void Scrollbar(float x, float top, float height, float before, float shown, float after);
 
     void DrawLoading();
     void DrawLogin();
@@ -239,6 +245,8 @@ class LibraryScene
     void SubmitSearch();
     void ShowSettings(int focus_choice);
     void CloseSettings();
+    // The settings rows this device offers.
+    std::vector<PlaybackChoice> SettingsChoices(const PlaybackPreferences& preferences);
     std::vector<SettingsCategory> SettingsCategories();
     void DrawSettings();
     void SettingsMove(Move move);
@@ -265,6 +273,8 @@ class LibraryScene
     std::vector<Paint> paints_;
     std::vector<Hit> hits_;
     float scale_ = 1, width_ = 1280, offset_y_ = 0, pixel_width_ = 1280, pixel_height_ = 720;
+    // The text size setting: 1 to 1.3.
+    float text_scale_ = 1;
     // The sign-in screen centres its 1280-wide design; the library uses the full width.
     float offset_x_ = 0;
 

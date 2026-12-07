@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.2</h1>
+<h1 align="center">LunaONE V1.3</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.2" src="https://img.shields.io/badge/download-V1.2-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.3" src="https://img.shields.io/badge/download-V1.3-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.2](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.3](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.2-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.3-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -47,15 +47,23 @@ Play the way you like:
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
 
-## New in V1.2
+## New in V1.3
 
-- **The keyboard and the mouse work as a controller** in every game, on all platforms: arrows or ZQSD (WASD) to move, Space for A, the mouse for the camera.
-- **They stay active beside a controller.** The controller in your hands keeps priority.
-- **Cancelling a launch with a controller** now works on Android and Google TV: the D-pad moves between No and Yes.
+- **An on-screen keyboard that works in games.** Games such as Fallout 4 ask you to type a name or other details during play. Press **LB + LT + RB + RT** (L1 + L2 + R1 + R2) during a game: a simple keyboard in your language appears over the game, and the game receives real key presses. See [On-screen keyboard in games](#on-screen-keyboard-in-games).
+- **Larger or smaller interface text.** **Settings › General › Text size** goes from −20 % to +30 %, for a text easier to read on a TV, a phone or a small handheld screen, on every platform. The controller settings are grouped under headings, and a scrollbar shows when there is more below.
+- **A virtual gamepad you can fully customize.** In its editor, show or hide, move, enlarge or shrink every control, including A, B, X and Y one by one. Layouts saved with an earlier version are kept.
+- **The gamepad and ABC buttons, your way.** Hold either one to open the editor, where both can be moved and resized. **Settings › Controller** sets the opacity of each, down to 0 % (out of sight, but a tap still works), or hides ABC entirely; LB + LT + RB + RT still opens the keyboard.
+- **The D-pad stays a D-pad.** When Steam, DS4Windows or a controller's keyboard mode also sends the D-pad as arrow keys, the D-pad no longer moves like the left stick.
 
 ## Screenshots
 
 <table>
+  <tr>
+    <td colspan="2"><img src="docs/images/iphone-fallout4-keyboard.jpg" alt="Fallout 4 on iPhone: the character's name typed with the on-screen keyboard over the game"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>New in V1.3: the on-screen keyboard.</b> Type a name or any text in a game, so games like Fallout 4 can now be played from start to finish (Fallout 4 on iPhone).</sub></td>
+  </tr>
   <tr>
     <td width="50%"><img src="docs/images/iphone-library.jpg" alt="The library on iPhone: the Top 10 with large covers"></td>
     <td width="50%"><img src="docs/images/iphone-search.jpg" alt="Searching the Luna catalog on iPhone"></td>
@@ -91,15 +99,35 @@ The release page explains how to install each one. Once installed, **Settings �
 | A · B · X · Y | A · B · X · Y | Space · Esc or Backspace · X · Y |
 | Menu · View | Menu · View | Enter · Tab |
 | LB · RB · LT · RT | LB · RB · LT · RT | A · E (Q · E in QWERTY) · 1 · 3, or right click · left click |
+| On-screen keyboard | LB + LT + RB + RT | — |
 | Leave the game | L3 + R3 + RB | Space + Esc |
 
 Prefer real keys for a keyboard-and-mouse PC game? Choose **Settings › Controller › Keyboard in game › Keyboard and mouse**.
 
+### On-screen keyboard in games
+
+Press **LB + LT + RB + RT** together (L1 + L2 + R1 + R2 on PlayStation, L + ZL + R + ZR on Nintendo) during a game. A keyboard in your language (AZERTY in French, QWERTZ in German…) appears over the game, and what you type reaches the game as real key presses:
+
+| Button | Action |
+| --- | --- |
+| D-pad or left stick | Move between the keys |
+| A | Type the selected key |
+| B | Delete |
+| X | Space |
+| Y | Shift (capital letters and symbols) |
+| Menu | Enter, and close the keyboard |
+| LB + LT + RB + RT | Close the keyboard |
+
+On a touch screen, tap the keys directly, and tap the small **ABC** button next to the virtual gamepad's show/hide button to open or close the keyboard. In **Settings › Controller**:
+- **Keyboard button opacity** fades ABC, down to 0 %: out of sight, but a tap at its place still works;
+- **On-screen keyboard button** hides ABC entirely: LB + LT + RB + RT still opens and closes the keyboard;
+- **On-screen keyboard** turns the keyboard off.
+
 ### Virtual gamepad on touch screens
 
 On a phone, a tablet or a touch-screen PC, a virtual gamepad appears over the game.
-- **Show or hide it:** tap the small gamepad button at the top of the screen.
-- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it, pinch it or use **−** / **+** to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). The whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %) are set there too. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
+- **Show or hide it:** tap the small gamepad button at the top of the screen. **Settings › Controller › Controller button opacity** fades that button, down to 0 % (out of sight, but a tap at its place still works).
+- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it, pinch it or use **−** / **+** to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). A, B, X and Y move, resize and hide one by one. Holding ABC opens the editor too, and both buttons at the top can be moved and resized there; select one to set its opacity on the opacity row. The whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %) are set there too. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
 - **Settings › Controller** sets its size and opacity, or turns it off. A real controller takes over as soon as it is connected.
 
 ## Streaming resolution and FPS settings

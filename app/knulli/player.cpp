@@ -26,6 +26,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -362,6 +363,34 @@ void DrawLaunch(Canvas& canvas, Fonts& fonts, const Bitmap& cover, const std::st
          0xffc9c2e0);
 }
 
+// ui::PaintGameKeyboard's canvas: the keyboard's panel only, drawn opaque
+// and shown slightly translucent over the picture (offset: the panel's corner).
+class KeyboardCanvas
+{
+  public:
+    KeyboardCanvas(Canvas& canvas, Fonts& fonts, float dx, float dy) : canvas_(canvas), fonts_(fonts), dx_(dx), dy_(dy) {}
+
+    void RoundRect(float left, float top, float width, float height, float radius, std::uint32_t fill,
+                   std::uint32_t stroke, float line)
+    {
+        const lunanx::ui::Box box {left - dx_, top - dy_, width, height};
+        if (fill >> 24) canvas_.FillRoundRect(box, radius, fill, 1);
+        if ((stroke >> 24) && line > 0) canvas_.StrokeRoundRect(box, radius, line, stroke, 1);
+    }
+    float TextWidth(const std::string& text, float size) { return fonts_.Width(text, size, lunanx::ui::Font::Bold); }
+    void Text(const std::string& text, float x, float y, float size, std::uint32_t color)
+    {
+        const float top = y - fonts_.LineHeight(size, lunanx::ui::Font::Bold) / 2;
+        fonts_.Draw(canvas_, text, x - TextWidth(text, size) / 2 - dx_, top - dy_, size, lunanx::ui::Font::Bold,
+                    color | 0xff000000u, ((color >> 24) & 255) / 255.0f);
+    }
+
+  private:
+    Canvas& canvas_;
+    Fonts& fonts_;
+    float dx_, dy_;
+};
+
 // A texture showing a canvas.
 struct CanvasTexture
 {
@@ -453,7 +482,11 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     int width = 0, height = 0;
     SDL_GetRendererOutputSize(screen.renderer, &width, &height);
     Canvas launch(width, height);
-    CanvasTexture launch_texture, hud_texture;
+    CanvasTexture launch_texture, hud_texture, keyboard_texture;
+    SDL_Rect keyboard_place {};
+    std::uint64_t keyboard_revision = 0;
+    bool keyboard_shown = false;
+    SDL_GameController* named = nullptr;
     SDL_Texture* video = nullptr;
     int video_width = 0, video_height = 0;
     SDL_GameController* controller = OpenController();
@@ -495,8 +528,34 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         }
         else
         {
+            if (controller != named && (named = controller))
+                session.SetControllerFamily(lunaone::desktop::ControllerFamilyOf(controller));
             session.SetControllerConnected(controller != nullptr);
             session.SetGamepad(overlay.Update(state));
+        }
+        // The on-screen keyboard (L1 + L2 + R1 + R2): drawn again when it changes.
+        if (const auto revision = session.KeyboardRevision(); revision != keyboard_revision)
+        {
+            keyboard_revision = revision;
+            const auto keyboard = session.Keyboard();
+            keyboard_shown = false;
+            if (keyboard)
+            {
+                const auto layout = lunanx::ui::LayoutGameKeyboard(keyboard->rows, static_cast<float>(width),
+                                                                   static_cast<float>(height));
+                keyboard_place = {static_cast<int>(layout.left), static_cast<int>(layout.top),
+                                  static_cast<int>(std::ceil(layout.width)), static_cast<int>(std::ceil(layout.height))};
+                if (keyboard_place.w > 0 && keyboard_place.h > 0)
+                {
+                    Canvas panel(keyboard_place.w, keyboard_place.h);
+                    panel.Clear(lunanx::ui::keyboard_paint::kPanel | 0xff000000u);
+                    KeyboardCanvas paint(panel, screen.fonts, static_cast<float>(keyboard_place.x),
+                                         static_cast<float>(keyboard_place.y));
+                    lunanx::ui::PaintGameKeyboard(paint, *keyboard, static_cast<float>(width), static_cast<float>(height));
+                    keyboard_shown = keyboard_texture.Upload(screen.renderer, panel);
+                    if (keyboard_shown) SDL_SetTextureAlphaMod(keyboard_texture.texture, 235);
+                }
+            }
         }
 
         bool drawn = false;
@@ -542,6 +601,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                     SDL_RenderCopy(screen.renderer, hud_texture.texture, nullptr, &place);
                 }
             }
+            if (keyboard_shown && keyboard_texture.texture)
+                SDL_RenderCopy(screen.renderer, keyboard_texture.texture, nullptr, &keyboard_place);
             SDL_RenderPresent(screen.renderer);
             drawn = true;
         }

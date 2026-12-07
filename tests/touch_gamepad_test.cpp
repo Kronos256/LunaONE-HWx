@@ -92,8 +92,49 @@ int main()
     pad.Layout(844, 390, 47, 0, 47, 21, 4.2f);
     assert(pad.Visible());
     const auto shapes = pad.Shapes();
-    assert(shapes.size() == 16);
+    assert(shapes.size() == 17);
     assert(shapes.back().kind == TouchShape::Kind::Toggle);
+    // « ABC » beside show/hide: a tap opens or closes the on-screen
+    // keyboard, without pressing anything in the game.
+    {
+        const auto keyboard = Labelled(pad, "ABC");
+        assert(std::abs(keyboard.y - shapes.back().y) < 1 && keyboard.x > shapes.back().x);
+        assert(keyboard.opacity == 60 && shapes.back().opacity == 60);
+        assert(pad.Begin(40, keyboard.x, keyboard.y, 10.0));
+        assert(pad.State() == GamepadState {});
+        assert(pad.End(40, 10.2) == TouchEvent::Keyboard && pad.State() == GamepadState {} && pad.Visible());
+        // Slid away from it: nothing.
+        assert(pad.Begin(41, keyboard.x, keyboard.y, 11.0));
+        pad.Move(41, keyboard.x, keyboard.y + 120);
+        assert(pad.End(41, 11.1) == TouchEvent::None);
+        TouchGamepad without;
+        without.SetKeyboardButton(false);
+        without.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        assert(without.Shapes().size() == 16);
+        // Held down, it opens the editor, like show/hide.
+        TouchGamepad held;
+        held.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        assert(held.Begin(42, keyboard.x, keyboard.y, 20.0) && !held.Hold(20.3));
+        assert(held.Hold(20.7) && held.Editing());
+        assert(held.End(42, 20.8) == TouchEvent::None);
+        // Their own opacities, down to 0 %: out of sight, still under the finger.
+        TouchGamepad faint;
+        faint.SetButtonOpacities(0, 0);
+        faint.SetButtonOpacities(7, 33); // not offered: kept as they were
+        faint.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        assert(faint.ToggleOpacity() == 0 && faint.KeyboardOpacity() == 0);
+        assert(Labelled(faint, "ABC").opacity == 0 && faint.Shapes().back().opacity == 0);
+        assert(std::ranges::all_of(faint.Shapes(), [](const auto& s) {
+            return s.kind == TouchShape::Kind::Toggle || s.label == "ABC" || s.opacity == -1;
+        }));
+        assert(faint.Begin(43, keyboard.x, keyboard.y, 30.0) && faint.End(43, 30.1) == TouchEvent::Keyboard);
+        const auto hide_button = faint.Shapes().back();
+        assert(faint.Begin(44, hide_button.x, hide_button.y, 31.0) && faint.End(44, 31.1) == TouchEvent::Toggled);
+        assert(!faint.Visible());
+        // The editor shows them faintly, so that they can be found.
+        faint.StartEditing();
+        assert(Labelled(faint, "ABC").opacity == 30);
+    }
     for (const auto& shape : shapes)
         assert(Inside(shape, 844, 390));
     // Left controls on the left, right ones on the right.
@@ -214,7 +255,7 @@ int main()
     // Upright phone: everything still on screen, in the lower part, and no
     // two controls touching: View and Menu move up between the D-pad and A B X Y.
     for (const auto& shape : pad.Shapes())
-        if (shape.kind != TouchShape::Kind::Toggle)
+        if (shape.kind != TouchShape::Kind::Toggle && shape.label != "ABC")
             assert(Inside(shape, 390, 844) && shape.y > 844 / 2);
     NoOverlap(pad);
     assert(Labelled(pad, "<").y < OfKind(pad, TouchShape::Kind::Stick).y - OfKind(pad, TouchShape::Kind::Stick).w);
@@ -229,7 +270,7 @@ int main()
     for (const auto& shape : pad.Shapes())
     {
         assert(Inside(shape, 1194, 834));
-        if (shape.kind != TouchShape::Kind::Toggle)
+        if (shape.kind != TouchShape::Kind::Toggle && shape.label != "ABC")
             assert(shape.y > 834 - 20 - 100 * 4.2f);
     }
 
@@ -289,9 +330,11 @@ int main()
         assert(edit.End(2, 21.0) == TouchEvent::None && edit.Editing());
         assert(edit.Hits(422, 200) && edit.Begin(3, 422, 200, 22.0));
         edit.End(3);
-        // Every control shows, no show/hide button, and the editor's buttons.
+        // Every control shows, show/hide and « ABC » too (to be moved), and
+        // the editor's buttons.
         auto shapes = edit.Shapes();
-        assert(std::ranges::none_of(shapes, [](const auto& s) { return s.kind == TouchShape::Kind::Toggle; }));
+        assert(std::ranges::count_if(shapes, [](const auto& s) { return s.kind == TouchShape::Kind::Toggle; }) == 1);
+        assert(std::ranges::count_if(shapes, [](const auto& s) { return s.label == "ABC"; }) == 1);
         assert(std::ranges::count_if(shapes, [](const auto& s) { return s.role != TouchShape::Role::Control; }) == 10);
         // The editor's buttons stay clear of the controls, on a phone either
         // way round and on a tablet.
@@ -318,15 +361,16 @@ int main()
         }
         const auto done = *std::ranges::find_if(shapes, [](const auto& s) { return s.role == TouchShape::Role::Primary; });
         assert(done.label == "Terminé" || done.label == "Done");
-        // A press on A selects A B X Y and sends nothing to the game.
+        // A press on A selects A alone and sends nothing to the game.
         const auto face_a = Labelled(edit, "A");
         const auto face_y = Labelled(edit, "Y");
         assert(edit.Begin(4, face_a.x, face_a.y));
         assert(edit.State() == GamepadState {});
-        assert(Labelled(edit, "A").selected && Labelled(edit, "Y").selected && !Labelled(edit, "LT").selected);
-        // Dragged 100 points left and 30 up: the four buttons move together.
+        assert(Labelled(edit, "A").selected && !Labelled(edit, "Y").selected && !Labelled(edit, "LT").selected);
+        // Dragged 100 points left and 30 up: A moves, Y stays where it was.
         edit.Move(4, face_a.x - 100, face_a.y - 30);
-        assert(std::abs(Labelled(edit, "A").x - (face_a.x - 100)) < 0.5f && std::abs(Labelled(edit, "Y").y - (face_y.y - 30)) < 0.5f);
+        assert(std::abs(Labelled(edit, "A").x - (face_a.x - 100)) < 0.5f && std::abs(Labelled(edit, "A").y - (face_a.y - 30)) < 0.5f);
+        assert(std::abs(Labelled(edit, "Y").x - face_y.x) < 0.01f && std::abs(Labelled(edit, "Y").y - face_y.y) < 0.01f);
         assert(edit.State() == GamepadState {});
         // A second finger spreads to twice the distance: twice the size.
         const auto moved_a = Labelled(edit, "A");
@@ -400,7 +444,8 @@ int main()
         assert(edit.Shapes().back().kind == TouchShape::Kind::Toggle);
         // The saved layout comes back in another controller.
         const auto saved = edit.SaveLayout();
-        assert(saved.find("w-abxy=") != std::string::npos && saved.find("w-dpad=") != std::string::npos);
+        assert(saved.find("w-a=") != std::string::npos && saved.find("w-dpad=") != std::string::npos);
+        assert(saved.find("w-y=") == std::string::npos && saved.find("abxy") == std::string::npos);
         assert(saved.find(' ') == std::string::npos && saved.find("t-") == std::string::npos);
         TouchGamepad again;
         again.LoadLayout(saved);
@@ -431,6 +476,38 @@ int main()
         TouchGamepad damaged;
         damaged.LoadLayout("w-dpad=1,2;x-abxy=1,2,100;w-nothing=1,2,100;w-lt=99999,1,100;w-rt=1,2,300;w-rb=100,200,150");
         assert(damaged.SaveLayout() == "w-rb=100,200,150");
+        // A layout saved when A B X Y moved and hid together: each button
+        // keeps the place and size it had in the block, then moves alone.
+        TouchGamepad usual;
+        usual.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        TouchGamepad legacy;
+        legacy.LoadLayout("w-abxy=5000,5000,150;t-abxy=3000,6000,100;hide=abxy");
+        legacy.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        // Hidden in game: the editor shows them.
+        legacy.StartEditing();
+        float centre_x = 0, centre_y = 0;
+        for (const char* label : {"A", "B", "X", "Y"})
+        {
+            centre_x += Labelled(legacy, label).x / 4;
+            centre_y += Labelled(legacy, label).y / 4;
+            assert(std::abs(Labelled(legacy, label).w - Labelled(usual, label).w * 1.5f) < 0.01f);
+        }
+        const float area_x = 47 + (844 - 94) * 0.5f, area_y = (390 - 21) * 0.5f;
+        assert(std::abs(centre_x - area_x) < 0.5f && std::abs(centre_y - area_y) < 0.5f);
+        const float usual_gap = Labelled(usual, "A").y - Labelled(usual, "Y").y;
+        assert(std::abs((Labelled(legacy, "A").y - Labelled(legacy, "Y").y) - usual_gap * 1.5f) < 0.5f);
+        const auto converted = legacy.SaveLayout();
+        assert(converted.find("w-abxy") == std::string::npos && converted.find("w-a=") != std::string::npos &&
+               converted.find("w-y=") != std::string::npos && converted.find("t-abxy=3000,6000,100") != std::string::npos);
+        assert(converted.ends_with("hide=y,x,b,a"));
+        // Read back, the buttons stay where they were.
+        TouchGamepad reread;
+        reread.LoadLayout(converted);
+        reread.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        reread.StartEditing();
+        for (const char* label : {"A", "B", "X", "Y"})
+            assert(std::abs(Labelled(reread, label).x - Labelled(legacy, label).x) < 0.5f &&
+                   std::abs(Labelled(reread, label).y - Labelled(legacy, label).y) < 0.5f && Labelled(reread, label).masked);
     }
 
     // Hiding a part: chosen in the editor, gone in game, kept in the saved layout.
@@ -478,12 +555,99 @@ int main()
         assert(std::ranges::none_of(upright, [](const auto& s) { return s.kind == TouchShape::Kind::DPad; }));
         assert(std::ranges::count_if(upright, [](const auto& s) { return s.kind == TouchShape::Kind::Stick; }) == 1);
         assert(copy.SaveLayout() == "w-lt=1000,1000,100;hide=dpad,rstick");
+        // A alone hidden: X, B and Y stay, and a finger sliding from B
+        // towards it does not press it.
+        TouchGamepad no_a;
+        no_a.LoadLayout("hide=a");
+        no_a.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        const auto in_game = no_a.Shapes();
+        assert(std::ranges::none_of(in_game, [](const auto& s) { return s.label == "A"; }));
+        for (const char* label : {"B", "X", "Y"})
+            assert(std::ranges::count_if(in_game, [&](const auto& s) { return s.label == label; }) == 1);
+        TouchGamepad full;
+        full.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        const auto hidden_a = Labelled(full, "A");
+        const auto face_b = Labelled(no_a, "B");
+        assert(no_a.Begin(1, face_b.x, face_b.y) && no_a.State().buttons == kB);
+        no_a.Move(1, hidden_a.x, hidden_a.y);
+        assert((no_a.State().buttons & kA) == 0);
+        no_a.End(1);
+        assert(no_a.SaveLayout() == "hide=a");
         // Shown again from the editor, or with Reset.
         hide.StartEditing();
         assert(OfKind(hide, TouchShape::Kind::DPad).masked);
         assert(press("Réinitialiser", "Reset", 6) == TouchEvent::None && !hide.Customized());
         assert(press("Terminé", "Done", 7) == TouchEvent::EditFinished);
         assert(std::ranges::any_of(hide.Shapes(), [](const auto& s) { return s.kind == TouchShape::Kind::DPad; }));
+    }
+
+    // Show/hide and « ABC » in the editor: moved and resized one by one,
+    // their own opacity on the opacity row, never hidden.
+    {
+        TouchGamepad top;
+        top.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        const auto abc = Labelled(top, "ABC");
+        const auto toggle = top.Shapes().back();
+        top.StartEditing();
+        // The editor's button labelled `french` (or `english`), the row-th of them.
+        const auto press = [&](const char* french, const char* english, int row, std::uint64_t finger) {
+            const auto all = top.Shapes();
+            int seen = 0;
+            for (const auto& s : all)
+                if (s.role != TouchShape::Role::Control && (s.label == french || s.label == english) && seen++ == row)
+                {
+                    assert(top.Begin(finger, s.x, s.y));
+                    return top.End(finger);
+                }
+            assert(false);
+            return TouchEvent::None;
+        };
+        const auto offers = [&](const char* french, const char* english) {
+            const auto all = top.Shapes();
+            return std::ranges::any_of(all, [&](const auto& s) {
+                return s.role != TouchShape::Role::Control && (s.label == french || s.label == english);
+            });
+        };
+        // « ABC » dragged 200 points down: show/hide stays.
+        assert(top.Begin(1, abc.x, abc.y));
+        assert(Labelled(top, "ABC").selected && !OfKind(top, TouchShape::Kind::Toggle).selected);
+        top.Move(1, abc.x, abc.y + 200);
+        top.End(1);
+        assert(std::abs(Labelled(top, "ABC").y - (abc.y + 200)) < 0.5f);
+        assert(std::abs(OfKind(top, TouchShape::Kind::Toggle).y - toggle.y) < 0.01f);
+        // Neither Hide nor Reset for it; its opacity goes down to 0 %.
+        assert(!offers("Masquer", "Hide") && !offers("Réinitialiser", "Reset"));
+        for (int i = 0; i < 8; ++i)
+            assert(press("−", "−", 1, 10 + i) == TouchEvent::None);
+        assert(top.KeyboardOpacity() == 0 && top.ToggleOpacity() == 60 && top.Opacity() == 60);
+        assert(Labelled(top, "ABC").opacity == 30);
+        assert(press("+", "+", 1, 20) == TouchEvent::None && top.KeyboardOpacity() == 5);
+        // Show/hide: moved, and fainter, on its own.
+        assert(top.Begin(2, toggle.x, toggle.y));
+        top.Move(2, toggle.x - 150, toggle.y + 100);
+        top.End(2);
+        assert(press("−", "−", 1, 21) == TouchEvent::None && top.ToggleOpacity() == 40 && top.KeyboardOpacity() == 5);
+        assert(press("Terminé", "Done", 0, 22) == TouchEvent::EditFinished && !top.Editing());
+        const auto saved = top.SaveLayout();
+        assert(saved.find("w-abc=") != std::string::npos && saved.find("w-toggle=") != std::string::npos);
+        // In game, at their places and opacities; « ABC » still answers.
+        const auto moved = Labelled(top, "ABC");
+        assert(std::abs(moved.y - (abc.y + 200)) < 0.5f && moved.opacity == 5);
+        assert(top.Shapes().back().kind == TouchShape::Kind::Toggle && top.Shapes().back().opacity == 40);
+        assert(top.Begin(3, moved.x, moved.y, 50.0) && top.End(3, 50.1) == TouchEvent::Keyboard);
+        // Read back elsewhere; "hide=" never hides them.
+        TouchGamepad again;
+        again.LoadLayout(saved + ";hide=toggle,abc,lt");
+        again.Layout(844, 390, 47, 0, 47, 21, 4.2f);
+        assert(std::abs(Labelled(again, "ABC").y - moved.y) < 0.5f);
+        assert(again.Shapes().back().kind == TouchShape::Kind::Toggle);
+        assert(std::ranges::none_of(again.Shapes(), [](const auto& s) { return s.label == "LT"; }));
+        assert(again.SaveLayout().ends_with("hide=lt"));
+        // Reset brings them back, at 60 %.
+        top.StartEditing();
+        assert(press("Réinitialiser", "Reset", 0, 30) == TouchEvent::None);
+        assert(top.ToggleOpacity() == 60 && top.KeyboardOpacity() == 60 && !top.Customized());
+        assert(std::abs(Labelled(top, "ABC").y - abc.y) < 0.01f);
     }
 
     // A controller in hand and the screen together.

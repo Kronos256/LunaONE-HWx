@@ -7,14 +7,18 @@
 #include "input/keyboard_relay.hpp"
 #include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
+#include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
+#include "ui/game_keyboard.hpp"
 
 #include <array>
 #include <chrono>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <utility>
@@ -79,6 +83,21 @@ class LunaStreamSession
     {
         return preferences_.keyboard_as_controller ? mouse_engaged_.load() : pointer_relative_.load();
     }
+    // The on-screen keyboard over the game, opened and closed with
+    // L1 + L2 + R1 + R2 (LB + LT + RB + RT): what to draw, nothing while it is
+    // closed. The revision changes with what it shows, to redraw it then.
+    std::optional<ui::GameKeyboardView> Keyboard() const;
+    std::uint64_t KeyboardRevision() const { return keyboard_revision_.load(); }
+    // A finger or a click at (x, y) in the game's view of width × height:
+    // types the key there. False when the keyboard is closed or not there.
+    // `max_unit` as given to ui::PaintGameKeyboard.
+    bool TapKeyboard(float x, float y, float width, float height, float max_unit = 76);
+    // « ABC » on the on-screen controller: opens or closes the keyboard as
+    // L1 + L2 + R1 + R2 does. Nothing before the game shows, or with the
+    // keyboard turned off in the settings.
+    void ToggleKeyboard();
+    // The keyboard's hint names the buttons as this controller shows them.
+    void SetControllerFamily(input::ControllerFamily family) { family_.store(static_cast<int>(family)); }
     Counters Stats() const;
     bool Finished() const { return finished_.load(); }
     std::string Error() const;
@@ -129,6 +148,25 @@ class LunaStreamSession
     std::atomic<bool> mouse_engaged_ {false};
     void SampleMouseStick(std::chrono::steady_clock::time_point now);
     void UpdateGamepad();
+    // The on-screen keyboard (under mutex_): while it is open, or its buttons
+    // still held, the controller does not reach the game. What it types goes
+    // as keys, one every few tens of milliseconds, as a person types.
+    ui::GameKeyboard game_keyboard_ {UiLanguage()};
+    bool keyboard_capture_ = false;
+    std::atomic<std::uint64_t> keyboard_revision_ {0};
+    std::atomic<int> family_ {0};
+    struct TypedEvent
+    {
+        std::string key;
+        input::KeyLocation location = input::KeyLocation::Standard;
+        bool down = true;
+        // The wait before the next event.
+        std::chrono::milliseconds after {30};
+    };
+    std::deque<TypedEvent> typed_events_;
+    std::chrono::steady_clock::time_point typed_due_ {};
+    void QueueTyped(const std::vector<ui::TypedKey>& typed);
+    bool dpad_arrows_logged_ = false;
     std::uint32_t held_buttons_ = 0;
     int motion_dx_ = 0, motion_dy_ = 0;
     double motion_x_ = 0, motion_y_ = 0;

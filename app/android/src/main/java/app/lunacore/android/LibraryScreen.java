@@ -586,7 +586,7 @@ final class LibraryScreen extends FrameLayout {
         button.setText(title);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(primary ? 20 : 17));
+        button.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(primary ? 20 : 17) * TvUi.textScale);
         button.setPadding(0, 0, 0, 0);
         button.setMinWidth(0);
         button.setMinHeight(0);
@@ -607,7 +607,7 @@ final class LibraryScreen extends FrameLayout {
     private TextView label(String value, float size, int color, boolean bold) {
         TextView view = new TextView(getContext());
         view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size) * TvUi.textScale);
         view.setTextColor(color);
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setSingleLine(true);

@@ -42,6 +42,26 @@ std::condition_variable input_changed;
 lunanx::input::GamepadState gamepad;
 // Keyboard keys waiting for the game, under input_mutex.
 std::vector<std::pair<std::string, bool>> pending_keys;
+// The game being played, for its on-screen keyboard, under session_mutex.
+std::mutex session_mutex;
+lunanx::LunaStreamSession* active_session = nullptr;
+
+// Publishes the session while it lives.
+struct ActiveSession
+{
+    explicit ActiveSession(lunanx::LunaStreamSession& session)
+    {
+        std::lock_guard lock(session_mutex);
+        active_session = &session;
+    }
+    ~ActiveSession()
+    {
+        std::lock_guard lock(session_mutex);
+        active_session = nullptr;
+    }
+    ActiveSession(const ActiveSession&) = delete;
+    ActiveSession& operator=(const ActiveSession&) = delete;
+};
 
 class Video
 {
@@ -421,6 +441,32 @@ void QueueKey(std::string key, bool down)
     input_changed.notify_one();
 }
 
+std::optional<lunanx::ui::GameKeyboardView> GameKeyboard(lunanx::input::ControllerFamily family)
+{
+    std::lock_guard lock(session_mutex);
+    if (!active_session) return std::nullopt;
+    active_session->SetControllerFamily(family);
+    return active_session->Keyboard();
+}
+
+std::uint64_t GameKeyboardRevision()
+{
+    std::lock_guard lock(session_mutex);
+    return active_session ? active_session->KeyboardRevision() : 0;
+}
+
+bool TapGameKeyboard(float x, float y, float width, float height, float max_unit)
+{
+    std::lock_guard lock(session_mutex);
+    return active_session && active_session->TapKeyboard(x, y, width, height, max_unit);
+}
+
+void ToggleGameKeyboard()
+{
+    std::lock_guard lock(session_mutex);
+    if (active_session) active_session->ToggleKeyboard();
+}
+
 void UpdateGamepad(lunanx::input::GamepadState state)
 {
     {
@@ -451,6 +497,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
             latest_status = value;
         }});
     session.Start();
+    const ActiveSession published(session);
     std::string failure;
     try
     {

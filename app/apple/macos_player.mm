@@ -7,6 +7,7 @@
 #include "audio_output.hpp"
 #include "video_decoder.hpp"
 #include "metal_video_renderer.hpp"
+#include "game_keyboard_view.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "webrtc/luna_stream_session.hpp"
@@ -166,6 +167,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         hud.drawsBackground = YES;
         hud.translatesAutoresizingMaskIntoConstraints = NO;
         hud.hidden = YES;
+        // The on-screen keyboard over the game (L1 + L2 + R1 + R2).
+        auto keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:window.contentView.bounds];
+        keyboardView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        keyboardView.hidden = YES;
+        [window.contentView addSubview:keyboardView];
         [window.contentView addSubview:hud];
         [NSLayoutConstraint activateConstraints:@[
             [hud.topAnchor constraintEqualToAnchor:window.contentView.topAnchor constant:14],
@@ -382,6 +388,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         });
         auto* gamepad_feed = &gamepads;
         const auto pointer = std::make_shared<PointerState>();
+        __block std::uint64_t keyboardRevision = 0;
         auto timer = [NSTimer timerWithTimeInterval:1.0 / 90.0 repeats:YES block:^(NSTimer*) {
             @autoreleasepool
             {
@@ -412,6 +419,12 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                         std::cerr << "macOS gamepad: " << (controller.productCategory.UTF8String ?: "extended gamepad") << '\n';
                 }
                 metrics.physical_controller = metrics.physical_controller || controller != nil;
+                if (controller) active_session->SetControllerFamily(ControllerFamilyOf(controller));
+                if (const auto revision = active_session->KeyboardRevision(); revision != keyboardRevision)
+                {
+                    keyboardRevision = revision;
+                    [keyboardView showKeyboard:active_session->Keyboard()];
+                }
                 // A controller takes priority over the keyboard and the mouse.
                 active_session->SetControllerConnected(controller != nil);
                 // Keys still held when the window loses focus would stay held in the game.

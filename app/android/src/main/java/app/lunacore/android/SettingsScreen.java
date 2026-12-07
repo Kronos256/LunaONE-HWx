@@ -10,10 +10,12 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.View.MeasureSpec;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -29,7 +31,9 @@ final class SettingsScreen extends FrameLayout {
         void close();
     }
 
-    // Data read again at each render: choices, shortcut notes, account lines, about lines.
+    // Data read again at each render: choices, the controller's notes (pairs:
+    // the sub-heading they close, empty for the shortcuts, then the note),
+    // account lines, about lines.
     interface Source {
         String[] choices();
         String[] notes();
@@ -38,8 +42,8 @@ final class SettingsScreen extends FrameLayout {
         boolean signedIn();
     }
 
-    private record Choice(String section, String title, int selected, String[] values) {}
-    // kind: 0 choice with a list of values, 1 switch, 2 action, 3 note.
+    private record Choice(String section, String group, String title, int selected, String[] values) {}
+    // kind: 0 choice with a list of values, 1 switch, 2 action, 3 note, 4 sub-heading.
     private record Entry(String title, String value, int kind, int choice, boolean on, Runnable action) {}
     private record Category(String title, String icon, ArrayList<Entry> rows) {}
 
@@ -86,33 +90,50 @@ final class SettingsScreen extends FrameLayout {
         post(rebuild);
     }
 
-    private ArrayList<Category> categories() {
-        String[] data = source.choices();
+    private static ArrayList<Choice> parse(String[] data) {
         ArrayList<Choice> choices = new ArrayList<>();
         for (int i = 0; i < data.length;) {
             String section = data[i++];
+            String group = data[i++];
             String title = data[i++];
             int selected = Integer.parseInt(data[i++]);
             int size = Integer.parseInt(data[i++]);
             String[] values = java.util.Arrays.copyOfRange(data, i, i + size);
             i += size;
-            choices.add(new Choice(section, title, selected, values));
+            choices.add(new Choice(section, group, title, selected, values));
         }
+        return choices;
+    }
+
+    private ArrayList<Category> categories() {
+        ArrayList<Choice> choices = parse(source.choices());
+        // The controller's notes, by the sub-heading they close.
+        String[] raw = source.notes();
+        LinkedHashMap<String, ArrayList<String>> notes = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < raw.length; i += 2) notes.computeIfAbsent(raw[i], key -> new ArrayList<>()).add(raw[i + 1]);
         ArrayList<Category> result = new ArrayList<>();
         String[] icons = {"settings", "gamepad", "display"};
+        String group = "";
         for (int index = 0; index < choices.size(); index++) {
             Choice choice = choices.get(index);
             if (result.isEmpty() || !result.get(result.size() - 1).title().equals(choice.section())) {
-                // The controller's shortcuts close its category.
-                if (result.size() == 2) for (String note : source.notes()) result.get(1).rows().add(note(note));
+                if (!result.isEmpty()) closeCategory(result, group, notes);
+                group = "";
                 result.add(new Category(choice.section(), icons[Math.min(result.size(), icons.length - 1)], new ArrayList<>()));
+            }
+            ArrayList<Entry> rows = result.get(result.size() - 1).rows();
+            if (!choice.group().equals(group)) {
+                closeGroup(result, group, notes);
+                group = choice.group();
+                if (!group.isEmpty()) rows.add(new Entry(group, "", 4, -1, false, null));
             }
             boolean binary = choice.values().length == 2 &&
                 ((choice.values()[0].equals(t("Non")) && choice.values()[1].equals(t("Oui"))) ||
                  (choice.values()[0].equals(t("Désactivé")) && choice.values()[1].equals(t("Activé"))));
-            result.get(result.size() - 1).rows().add(new Entry(choice.title(), choice.values()[choice.selected()],
+            rows.add(new Entry(choice.title(), choice.values()[choice.selected()],
                 binary ? 1 : 0, index, choice.selected() == 1, null));
         }
+        if (!result.isEmpty()) closeCategory(result, group, notes);
         if (source.signedIn()) {
             ArrayList<Entry> rows = new ArrayList<>();
             for (String line : source.account()) if (!line.isEmpty()) rows.add(note(line));
@@ -133,24 +154,36 @@ final class SettingsScreen extends FrameLayout {
 
     private static Entry note(String text) { return new Entry(text, "", 3, -1, false, null); }
 
+    // Ends a sub-section with its notes.
+    private static void closeGroup(ArrayList<Category> result, String group, LinkedHashMap<String, ArrayList<String>> notes) {
+        if (group.isEmpty()) return;
+        ArrayList<String> lines = notes.remove(group);
+        if (lines != null) for (String line : lines) result.get(result.size() - 1).rows().add(note(line));
+    }
+
+    // Ends a category; the controller's, the second, closes with the
+    // shortcuts under their own heading.
+    private void closeCategory(ArrayList<Category> result, String group, LinkedHashMap<String, ArrayList<String>> notes) {
+        closeGroup(result, group, notes);
+        ArrayList<String> shortcuts = notes.get("");
+        if (result.size() != 2 || shortcuts == null) return;
+        notes.remove("");
+        ArrayList<Entry> rows = result.get(1).rows();
+        rows.add(new Entry(t("Raccourcis"), "", 4, -1, false, null));
+        for (String line : shortcuts) rows.add(note(line));
+    }
+
     private Choice choice(int index) {
-        String[] data = source.choices();
-        int current = 0;
-        for (int i = 0; i < data.length;) {
-            String section = data[i++];
-            String title = data[i++];
-            int selected = Integer.parseInt(data[i++]);
-            int size = Integer.parseInt(data[i++]);
-            String[] values = java.util.Arrays.copyOfRange(data, i, i + size);
-            i += size;
-            if (current++ == index) return new Choice(section, title, selected, values);
-        }
-        return null;
+        ArrayList<Choice> choices = parse(source.choices());
+        return index >= 0 && index < choices.size() ? choices.get(index) : null;
     }
 
     private ArrayList<Integer> targets(Category of) {
         ArrayList<Integer> targets = new ArrayList<>();
-        for (int i = 0; i < of.rows().size(); i++) if (of.rows().get(i).kind() != 3) targets.add(i);
+        for (int i = 0; i < of.rows().size(); i++) {
+            int kind = of.rows().get(i).kind();
+            if (kind != 3 && kind != 4) targets.add(i);
+        }
         return targets;
     }
 
@@ -346,22 +379,46 @@ final class SettingsScreen extends FrameLayout {
                 });
                 place(pane, row, 0, 64 + (v - top) * 62, paneWidth, 54);
             }
+            // In the margin, clear of the values.
+            scrollbar(paneX + paneWidth + 22, 104 + 64, visible * 62 - 8, top, Math.min(count, top + visible) - top,
+                Math.max(0, count - top - visible));
         } else {
             place(pane, label(current.title(), 22, TEXT, true), 0, 8, paneWidth, 44);
             ArrayList<Entry> rows = current.rows();
+            // Notes wrap onto as many lines as their text needs.
+            float[] heights = new float[rows.size()];
+            for (int i = 0; i < rows.size(); i++) {
+                Entry entry = rows.get(i);
+                heights[i] = entry.kind() == 3 ? Math.max(40, noteHeight(entry.title(), paneWidth - 40) + 16)
+                    : entry.kind() == 4 ? 44 : 62;
+            }
+            // Keep the focused row inside the pane; on the last row that can
+            // be focused, the notes after it come into view too.
             if (column == 1 && row < rows.size()) {
                 first = Math.min(first, row);
-                while (first < row && height(rows, first, row) > paneHeight - 64) first++;
+                int until = rows.size() - 1;
+                for (int i = row + 1; i < rows.size(); i++)
+                    if (rows.get(i).kind() != 3 && rows.get(i).kind() != 4) until = row;
+                while (first < row && sum(heights, first, until) > paneHeight - 64) first++;
+                // A sub-section's first row brings its heading with it.
+                if (first > 0 && rows.get(first - 1).kind() == 4 && sum(heights, first - 1, until) <= paneHeight - 64) first--;
             }
             first = Math.max(0, Math.min(first, Math.max(0, rows.size() - 1)));
             float y = 64;
             int shownUntil = first;
-            for (int i = first; i < rows.size() && y + (rows.get(i).kind() == 3 ? 40 : 62) - 8 <= paneHeight; i++) {
+            for (int i = first; i < rows.size() && y + heights[i] - 8 <= paneHeight; i++) {
                 shownUntil = i + 1;
                 Entry entry = rows.get(i);
+                if (entry.kind() == 4) {
+                    // A sub-heading: small, violet and bold, a little apart
+                    // from the rows above.
+                    place(pane, label(entry.title(), 15, VIOLET, true), 20, y + (i == first ? 4 : 14), paneWidth - 40, 26);
+                    y += 44;
+                    continue;
+                }
                 if (entry.kind() == 3) {
-                    place(pane, label(entry.title(), 15, SECONDARY, false), 20, y, paneWidth - 40, 40);
-                    y += 40;
+                    place(pane, paragraph(entry.title(), 15, SECONDARY), 20, y + 8, paneWidth - 40, heights[i] - 8);
+                    y += heights[i];
                     continue;
                 }
                 boolean focused = keys && column == 1 && i == row;
@@ -393,8 +450,14 @@ final class SettingsScreen extends FrameLayout {
                 place(pane, line, 0, y, paneWidth, 54);
                 y += 62;
             }
-            if (first > 0) place(pane, label("▲", 12, SECONDARY, false), paneWidth - 24, 20, 20, 20);
-            if (shownUntil < rows.size()) place(pane, label("▼", 12, SECONDARY, false), paneWidth / 2 - 10, paneHeight - 22, 20, 20);
+            // A scrollbar in the margin, clear of the rows, when they do not all fit.
+            float before = 0, shown = 0, after = 0;
+            for (int i = 0; i < rows.size(); i++) {
+                if (i < first) before += heights[i];
+                else if (i < shownUntil) shown += heights[i];
+                else after += heights[i];
+            }
+            scrollbar(paneX + paneWidth + 22, 104 + 64, paneHeight - 72, before, shown, after);
         }
         // The right pane slides in: from the right going deeper, from the left coming back.
         if (motion != 0 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -412,10 +475,40 @@ final class SettingsScreen extends FrameLayout {
         requestFocus();
     }
 
-    private float height(ArrayList<Entry> rows, int from, int to) {
+    private static float sum(float[] heights, int from, int to) {
         float total = 0;
-        for (int i = from; i <= to; i++) total += rows.get(i).kind() == 3 ? 40 : 62;
+        for (int i = from; i <= to; i++) total += heights[i];
         return total;
+    }
+
+    private void scrollbar(float x, float top, float height, float before, float shown, float after) {
+        if (before <= .5f && after <= .5f) return;
+        float total = before + shown + after;
+        float thumb = Math.min(height, Math.max(36, height * shown / total));
+        float at = top + (height - thumb) * before / Math.max(1, before + after);
+        View track = new View(getContext());
+        track.setBackground(shape(0x24ffffff, 3, 0, 0));
+        place(this, track, x, top, 6, height);
+        View bar = new View(getContext());
+        bar.setBackground(shape(VIOLET, 3, 0, 0));
+        place(this, bar, x, at, 6, thumb);
+    }
+
+    // A note on as many lines as it needs.
+    private TextView paragraph(String value, float size, int color) {
+        TextView view = label(value, size, color, false);
+        view.setSingleLine(false);
+        view.setEllipsize(null);
+        view.setGravity(Gravity.TOP | Gravity.START);
+        return view;
+    }
+
+    // Height, in layout units, of a note wrapped to `width`.
+    private float noteHeight(String text, float width) {
+        TextView view = paragraph(text, 15, SECONDARY);
+        view.measure(MeasureSpec.makeMeasureSpec(Math.max(1, px(width)), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        return view.getMeasuredHeight() / Math.max(scale, .01f);
     }
 
     private GradientDrawable shape(int color, float radius, float stroke, int strokeColor) {
@@ -425,7 +518,7 @@ final class SettingsScreen extends FrameLayout {
     private TextView label(String value, float size, int color, boolean bold) {
         TextView view = new TextView(getContext());
         view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * scale * TvUi.textScale);
         view.setTextColor(color);
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setSingleLine(true);

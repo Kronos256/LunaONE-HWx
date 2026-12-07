@@ -87,6 +87,8 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(Regions, settings.region) && Contains(Decoders, settings.decoder) &&
            Contains(Filters, settings.filter) && Contains(TouchOpacities, settings.touch_opacity) &&
            Contains(TouchSizes, settings.touch_size) && ValidTouchLayout(settings.touch_layout) &&
+           Contains(TouchButtonOpacities, settings.touch_toggle_opacity) &&
+           Contains(TouchButtonOpacities, settings.keyboard_button_opacity) && Contains(TextSizes, settings.text_size) &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
            (settings.language.empty() || IsSupportedUiLanguage(settings.language)) &&
            (settings.market.empty() || std::ranges::any_of(markets, [&](const auto& market) {
@@ -242,6 +244,18 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the keyboard as a controller (on when absent).
                         bool keyboard = true;
                         if (file >> keyboard) extended.keyboard_as_controller = keyboard;
+                        // Then the « ABC » button of the on-screen controller.
+                        bool button = true;
+                        if (file >> button) extended.keyboard_button = button;
+                        // Then the opacities of show/hide and « ABC ».
+                        int toggle_opacity = 0, keyboard_opacity = 0;
+                        if (file >> toggle_opacity && Contains(TouchButtonOpacities, toggle_opacity))
+                            extended.touch_toggle_opacity = toggle_opacity;
+                        if (file >> keyboard_opacity && Contains(TouchButtonOpacities, keyboard_opacity))
+                            extended.keyboard_button_opacity = keyboard_opacity;
+                        // Then the size of the text.
+                        int text_size = 0;
+                        if (file >> text_size && Contains(TextSizes, text_size)) extended.text_size = text_size;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -269,7 +283,9 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
              << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << ' '
              << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << ' '
-             << settings.dpad_as_stick << ' ' << settings.keyboard_as_controller << '\n';
+             << settings.dpad_as_stick << ' ' << settings.keyboard_as_controller << ' ' << settings.keyboard_button
+             << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
+             << settings.text_size << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -310,7 +326,7 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
-                                            bool keyboard_choice)
+                                            bool keyboard_choice, bool text_size_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -367,6 +383,10 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     }
     append("Compte Amazon", &PlaybackPreferences::market, std::move(codes), std::move(names));
     toggle("Affichage de la bibliothèque", &PlaybackPreferences::simple_library, "Jaquettes", "Liste simple");
+    // Larger text for a small screen (a phone, a handheld), or smaller to fit more.
+    if (text_size_choice)
+        append("Taille du texte", &PlaybackPreferences::text_size, std::vector<int>(TextSizes.begin(), TextSizes.end()),
+               {"−20 %", "−10 %", Tr("Normale"), "+10 %", "+20 %", "+30 %"});
     if (fullscreen_choice)
         toggle("Affichage", &PlaybackPreferences::fullscreen, "Fenêtre", "Plein écran");
     // One row for the H.264 profile, picture and sound: Automatique, the four
@@ -393,15 +413,22 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Son", &PlaybackPreferences::audio, "Désactivé", "Activé");
     numbers("Volume", &PlaybackPreferences::volume, Volumes, " %");
 
+    // The controller's rows, under sub-headings: buttons and sticks, the
+    // keyboard and mouse, the touch controller, then the on-screen keyboard.
     section = PlaybackSection::Controller;
+    std::size_t grouped = choices.size();
+    const auto group = [&](const char* title) {
+        for (; grouped < choices.size(); ++grouped) choices[grouped].group = Tr(title);
+    };
     toggle("Intervertir A/B", &PlaybackPreferences::swap_ab, "Non", "Oui");
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
     toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
+    group("Boutons et joysticks");
     if (keyboard_choice)
         append("Clavier en jeu", &PlaybackPreferences::keyboard_as_controller, std::vector<bool> {true, false},
                {Tr("Comme une manette"), Tr("Clavier et souris")});
-    toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
+    group("Clavier et souris");
     if (touch_choice)
     {
         toggle("Manette tactile", &PlaybackPreferences::touch_controls, "Désactivée", "Activée");
@@ -413,7 +440,20 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
             settings.touch_layout.empty() ? 0u : 1u, [](PlaybackPreferences& value, std::size_t index) {
                 if (index == 0) value.touch_layout.clear();
             }});
+        // Its show/hide button, down to 0 %: out of sight, but still there
+        // under the finger.
+        numbers("Opacité du bouton Manette", &PlaybackPreferences::touch_toggle_opacity, TouchButtonOpacities, " %");
+        group("Manette tactile");
     }
+    toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
+    if (touch_choice)
+    {
+        // « ABC » on the touch controller: hidden, L1 + L2 + R1 + R2 still
+        // opens the keyboard; down to 0 %, it is out of sight but still there.
+        toggle("Bouton du clavier virtuel", &PlaybackPreferences::keyboard_button, "Masqué", "Affiché");
+        numbers("Opacité du bouton Clavier", &PlaybackPreferences::keyboard_button_opacity, TouchButtonOpacities, " %");
+    }
+    group("Clavier virtuel");
 
     section = PlaybackSection::Advanced;
     video_numbers("Résolution", &PlaybackPreferences::height, PlaybackHeights, "p");
