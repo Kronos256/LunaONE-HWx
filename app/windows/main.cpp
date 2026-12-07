@@ -39,6 +39,7 @@ using Microsoft::WRL::ComPtr;
 using lunanx::ui::Font;
 using lunanx::ui::Paint;
 constexpr UINT run_tasks = WM_APP + 1;
+constexpr UINT show_game = WM_APP + 2;
 constexpr wchar_t window_class[] = L"LunaONE.Library";
 
 std::wstring Wide(std::string_view value)
@@ -266,6 +267,16 @@ class Desktop final : public lunanx::ui::SceneHost
             }
             case WM_TIMER: self->Tick(); return 0;
             case run_tasks: self->RunTasks(); return 0;
+            // During a game the library is disabled: when Alt+Tab or the
+            // taskbar brings LunaONE back through it, the game takes over.
+            case WM_ACTIVATE:
+                if (LOWORD(wparam) != WA_INACTIVE && !IsWindowEnabled(window))
+                    PostMessageW(window, show_game, 0, 0);
+                break;
+            case show_game:
+                if (const HWND game = GetLastActivePopup(window); game && game != window && IsWindowVisible(game))
+                    SetForegroundWindow(game);
+                return 0;
             case WM_LBUTTONDOWN:
             case WM_LBUTTONDBLCLK:
             {

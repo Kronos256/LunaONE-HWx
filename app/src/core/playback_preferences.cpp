@@ -58,6 +58,13 @@ const char* PlaybackPriorityLabel(PlaybackPriority priority)
     }
 }
 
+bool KeyboardAsController(KeyboardMode mode, const std::vector<std::string>& input_types)
+{
+    if (mode != KeyboardMode::Automatic)
+        return mode == KeyboardMode::Controller;
+    return std::ranges::find(input_types, "MOUSE_AND_KEYBOARD") == input_types.end();
+}
+
 PictureFilterStrength PictureFilter(PlaybackFilter filter)
 {
     if (filter == PlaybackFilter::Off)
@@ -241,9 +248,11 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the D-pad as the left stick.
                         bool dpad = false;
                         if (file >> dpad) extended.dpad_as_stick = dpad;
-                        // Then the keyboard as a controller (on when absent).
+                        // Then the keyboard as a controller (on when absent),
+                        // which the keyboard mode at the end of the line
+                        // replaces: on became Automatic, off Keyboard and mouse.
                         bool keyboard = true;
-                        if (file >> keyboard) extended.keyboard_as_controller = keyboard;
+                        if (file >> keyboard && !keyboard) extended.keyboard_mode = KeyboardMode::KeyboardMouse;
                         // Then the « ABC » button of the on-screen controller.
                         bool button = true;
                         if (file >> button) extended.keyboard_button = button;
@@ -260,6 +269,10 @@ PlaybackPreferences LoadPlaybackPreferences()
                         bool deblocking = false, low_delay = false;
                         if (file >> deblocking) extended.deblocking = deblocking;
                         if (file >> low_delay) extended.low_delay = low_delay;
+                        // Then the keyboard mode.
+                        int keyboard_mode = 0;
+                        if (file >> keyboard_mode && keyboard_mode >= 0 && keyboard_mode <= 2)
+                            extended.keyboard_mode = static_cast<KeyboardMode>(keyboard_mode);
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -287,9 +300,11 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << (settings.profile == QualityProfile::Ultra) << ' ' << static_cast<int>(settings.profile) << ' '
              << kQualityDefaults << ' ' << settings.touch_controls << ' ' << settings.touch_opacity << ' '
              << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << ' '
-             << settings.dpad_as_stick << ' ' << settings.keyboard_as_controller << ' ' << settings.keyboard_button
+             << settings.dpad_as_stick << ' ' << (settings.keyboard_mode != KeyboardMode::KeyboardMouse) << ' '
+             << settings.keyboard_button
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
-             << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << '\n';
+             << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
+             << static_cast<int>(settings.keyboard_mode) << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -298,7 +313,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
 
 input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& requested)
 {
-    const auto settings = ResolvedPlaybackPreferences(ValidPlaybackPreferences(requested) ? requested : PlaybackPreferences{});
+    const auto& chosen = ValidPlaybackPreferences(requested) ? requested : PlaybackPreferences{};
+    const auto settings = ResolvedPlaybackPreferences(chosen);
     const auto priority = settings.priority;
     const int mbps = priority == PlaybackPriority::Stable ? std::min(settings.mbps, StableBitrateCeilingMbps)
                                                           : settings.mbps;
@@ -313,8 +329,18 @@ input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& requested)
     // sender before they left. Ultra keeps the 15 Mbit/s floor of the Mac run
     // of 2026-11-20 at 21:47: Luna's encoder then streamed 10 to 14 Mbit/s
     // instead of about 6, for a sharp picture on a wired connection.
+    //
+    // Without a higher floor, Luna's encoder stays near 6 Mbit/s whatever the
+    // ceiling, so « Qualité maximale » chosen in the custom rows asks for 60 %
+    // of the ceiling, at most the 15 Mbit/s of Ultra: the bitrate setting then
+    // shows on the picture, the settings screen saying that a wired
+    // connection suits it best. The automatic mode and the other profiles
+    // keep the low floor.
+    const bool custom_maximum = chosen.profile == QualityProfile::None && !chosen.automatic &&
+                                priority == PlaybackPriority::Maximum;
     const std::uint32_t floor = settings.profile == QualityProfile::Ultra ? 15'000'000u
-                                                                          : std::min(4'000'000u, bitrate / 2);
+                              : custom_maximum ? std::min(15'000'000u, bitrate / 10 * 6)
+                                               : std::min(4'000'000u, bitrate / 2);
     return {settings.height * 16 / 9, settings.height, settings.fps, floor, bitrate, start};
 }
 
@@ -430,8 +456,12 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
     group("Boutons et joysticks");
     if (keyboard_choice)
-        append("Clavier en jeu", &PlaybackPreferences::keyboard_as_controller, std::vector<bool> {true, false},
-               {Tr("Comme une manette"), Tr("Clavier et souris")});
+    {
+        append("Clavier en jeu", &PlaybackPreferences::keyboard_mode,
+               std::vector<KeyboardMode> {KeyboardMode::Automatic, KeyboardMode::Controller, KeyboardMode::KeyboardMouse},
+               {Tr("Automatique"), Tr("Comme une manette"), Tr("Clavier et souris")});
+        choices.back().note = Tr("Automatique : clavier et souris dans les jeux qui les acceptent, sinon comme une manette.");
+    }
     group("Clavier et souris");
     if (touch_choice)
     {
@@ -467,6 +497,8 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     for (const auto mode : PlaybackPriorities) priorities.push_back(Tr(PlaybackPriorityLabel(mode)));
     video("Mode de débit", &PlaybackPreferences::priority,
         std::vector<PlaybackPriority>(PlaybackPriorities.begin(), PlaybackPriorities.end()), std::move(priorities));
+    choices.back().note = Tr("Luna envoie souvent près de 6 Mbit/s. Qualité maximale lui demande au moins 60 % du débit "
+                             "maximal : image plus nette, connexion filaire conseillée.");
     if (decoder_choice)
         append("Décodage vidéo", &PlaybackPreferences::decoder,
             std::vector<PlaybackDecoder>(Decoders.begin(), Decoders.end()),

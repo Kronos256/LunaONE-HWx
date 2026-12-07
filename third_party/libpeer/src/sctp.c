@@ -377,9 +377,38 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
           data_chunk->data[0] = DATA_CHANNEL_ACK;
           length += ntohs(data_chunk->length);
         } else if (ntohl(data_chunk->ppid) == DATA_CHANNEL_PPID_DOMSTRING || ntohl(data_chunk->ppid) == DATA_CHANNEL_PPID_BINARY) {
-          if (sctp->onmessage) {
-            sctp->onmessage((char*)data_chunk->data, ntohs(data_chunk->length) - sizeof(SctpDataChunk),
-                            sctp->userdata, ntohs(data_chunk->sid));
+          /* LunaONE: B (0x02) and E (0x01) mark the first and the last
+           * fragment of a message; both on a whole message. Fragments carry
+           * consecutive TSNs; a missing one drops the message. */
+          const size_t chunk_len = ntohs(data_chunk->length) - sizeof(SctpDataChunk);
+          const uint8_t ends = data_chunk->iube & 0x03;
+          const uint32_t tsn = ntohl(data_chunk->tsn);
+          const uint16_t sid = ntohs(data_chunk->sid);
+          if (ends == 0x03) {
+            if (sctp->onmessage)
+              sctp->onmessage((char*)data_chunk->data, chunk_len, sctp->userdata, sid);
+          } else if (ends == 0x02) {
+            sctp->reassembly_active = chunk_len <= sizeof(sctp->reassembly);
+            if (sctp->reassembly_active) {
+              memcpy(sctp->reassembly, data_chunk->data, chunk_len);
+              sctp->reassembly_len = chunk_len;
+              sctp->reassembly_sid = sid;
+              sctp->reassembly_next_tsn = tsn + 1;
+            }
+          } else if (sctp->reassembly_active) {
+            if (sid != sctp->reassembly_sid || tsn != sctp->reassembly_next_tsn ||
+                sctp->reassembly_len + chunk_len > sizeof(sctp->reassembly)) {
+              sctp->reassembly_active = 0;
+            } else {
+              memcpy(sctp->reassembly + sctp->reassembly_len, data_chunk->data, chunk_len);
+              sctp->reassembly_len += chunk_len;
+              sctp->reassembly_next_tsn = tsn + 1;
+              if (ends == 0x01) {
+                sctp->reassembly_active = 0;
+                if (sctp->onmessage)
+                  sctp->onmessage((char*)sctp->reassembly, sctp->reassembly_len, sctp->userdata, sid);
+              }
+            }
           }
         }
         pos = len;  // Do not handle other msg

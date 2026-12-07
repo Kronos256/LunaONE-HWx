@@ -100,7 +100,9 @@ Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them 
 
 ### Keyboard and mouse in game
 
-By default (V1.2), the keyboard and the mouse act as one more controller, because most Luna games take only a controller (`app/src/input/keyboard_gamepad.cpp`):
+**Settings › Controller › Keyboard in game** has three choices. **Automatic** (the default since V1.4) reads what each game accepts from Luna (`supportedInputTypes` in the game's details): games that list `MOUSE_AND_KEYBOARD` get real keys and the mouse, as with **Keyboard and mouse** below, and the others get the keyboard and the mouse as a controller. **As a controller** and **Keyboard and mouse** force one way for every game.
+
+As a controller, the keyboard and the mouse act as one more controller (`app/src/input/keyboard_gamepad.cpp`):
 
 | Controller | Keyboard and mouse |
 | --- | --- |
@@ -113,12 +115,16 @@ By default (V1.2), the keyboard and the mouse act as one more controller, becaus
 
 Other keys still go to the game as keys. A connected controller keeps priority: its sticks win as soon as they move, and the buttons of both count. The keyboard and the mouse stay active beside it.
 
-With **Settings › Controller › Keyboard in game › Keyboard and mouse**, LunaONE instead sends the keyboard and the mouse to Luna as Luna's web client does (`proto.dcv.input.ClientMessage` on the `inputChannel`, encoded in `app/src/input/luna_input_encoder.cpp`):
+As a keyboard and mouse, LunaONE instead sends the keyboard and the mouse to Luna as Luna's web client does (`proto.dcv.input.ClientMessage` on the `inputChannel`, encoded in `app/src/input/luna_input_encoder.cpp`):
 
 - keys by name, as a browser's `KeyboardEvent.key` (`a`, `A`, `Enter`, `ArrowUp`, `Shift`…), with their location (left, right, keypad), including Esc;
 - mouse buttons 1 to 5 (left, middle, right, back, forward), the wheel at 120 per notch, and movements in pixels with the position in percent of the picture, at most every 8 ms.
 
 When the game asks for a captured mouse (Luna's pointer mode, as in first-person games), LunaONE hides the cursor, keeps it in the window and sends only movements: macOS detaches the cursor from the mouse, Windows reads raw input and keeps the cursor inside the window, and the GTK client grabs the pointer and brings it back to the middle of the picture on X11. On Wayland the grab works but the pointer cannot be moved back, so it stops at the screen edges. Ctrl + Alt + Shift + Z (⌃⌥⇧Z on Mac) frees the mouse; a click in the picture captures it again. When the window loses focus, LunaONE releases the captured mouse and every key and button still held.
+
+While the mouse is free, the pointer over the picture is the game's own. Luna does not draw it in the video: the server sends its image on the input channel (`PointerCursors`), and LunaONE turns it into the system cursor, as Luna's web client does with a CSS cursor. One image pixel covers one logical pixel of the screen. A fully transparent image hides the pointer. When the game names a pointer whose image LunaONE no longer has, LunaONE asks the server for it. The system arrow shows until the first image arrives, and in games where the keyboard and mouse play as a controller. While a controller is connected or the on-screen controller is shown, no pointer shows, but the mouse still works.
+
+Large pointer images arrive in several SCTP fragments. Since V1.4, libpeer's built-in SCTP reassembles them; before, each fragment arrived as a separate message, and the image was lost.
 
 In both modes the keyboard and the mouse keep working while a controller is plugged in. LunaONE's own shortcuts keep working too.
 
@@ -205,7 +211,7 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 | Check | Result |
 | --- | --- |
 | Keyboard and mouse on macOS | The user played a game with the keyboard and the mouse on a Mac and confirmed that they work in game. |
-| Input encoding | `keyboard_mouse_input` checks the key, button, motion, wheel and pointer-mode messages field by field against the layout of Luna's web client. |
+| Input encoding | `keyboard_mouse_input` checks the key, button, motion, wheel and pointer-mode messages field by field against the layout of Luna's web client, plus the game's pointer images (A R G B pixels after the message, the hotspot kept inside the image) and the request for a missing one. |
 | macOS | The universal V0.5 app passed all 14 CTest suites. |
 | Linux | The Alpine ARM64 V0.5 build passed all 14 CTest suites. |
 | Windows | LLVM-MinGW built the x64 and ARM64 apps with the keyboard, raw-input mouse and controller priority code. The archives hold the same files as before. Keyboard and mouse still need a run on a Windows PC. |

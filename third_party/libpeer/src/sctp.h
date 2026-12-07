@@ -141,6 +141,8 @@ typedef enum SctpDataPpid {
 } SctpDataPpid;
 
 #define SCTP_MAX_STREAMS 5
+/* The largest message put back together from fragments: a 256 x 256 cursor. */
+#define SCTP_REASSEMBLY_MAX (264 * 1024)
 
 typedef struct {
   char label[32];  // Stream label
@@ -169,6 +171,14 @@ typedef struct Sctp {
 
   void* userdata;
   uint8_t buf[CONFIG_MTU];
+
+  /* LunaONE: a message split over several DATA chunks (B ... E), put back
+   * together before it is delivered. Luna sends cursor images this way. */
+  int reassembly_active;
+  uint16_t reassembly_sid;
+  uint32_t reassembly_next_tsn;
+  size_t reassembly_len;
+  uint8_t reassembly[SCTP_REASSEMBLY_MAX];
 } Sctp;
 
 int sctp_create_association(Sctp* sctp, DtlsSrtp* dtls_srtp);

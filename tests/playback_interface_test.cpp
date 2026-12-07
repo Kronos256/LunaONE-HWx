@@ -55,8 +55,11 @@ int main()
         deblock.apply(changed, 1);
         low_delay.apply(changed, 1);
         assert(changed.deblocking && changed.low_delay);
-        assert(std::ranges::none_of(PlaybackChoices(PlaybackPreferences{}),
-                                    [](const auto& row) { return !row.note.empty(); }));
+        // Elsewhere, only the keyboard mode and the bitrate mode say what they do.
+        const auto plain = PlaybackChoices(PlaybackPreferences{});
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 2);
+        for (const auto& row : plain)
+            assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit"));
     }
     const auto filter_row = std::ranges::find_if(listed, [](const auto& row) { return row.title == Tr("Filtre d’image"); });
     assert(filter_row != listed.end() && filter_row->labels.size() == 3 && filter_row->selected == 1);
@@ -68,9 +71,29 @@ int main()
     assert(PlaybackDisplay({1080, 20, PlaybackPriority::Maximum, 30}).fps == 30);
     const auto maximum = PlaybackDisplay({1080, 20, PlaybackPriority::Maximum, 60});
     assert(maximum.fps == 60 && maximum.start_bitrate == maximum.max_bitrate);
-    // A raised floor made the sender queue pictures: it stays low.
-    assert(maximum.min_bitrate == 4'000'000);
+    // Without a raised floor Luna stays near 6 Mbit/s: « Qualité maximale »
+    // chosen by hand asks for 60 % of the ceiling, at most 15 Mbit/s.
+    assert(maximum.min_bitrate == 12'000'000);
+    assert(PlaybackDisplay({1080, 25, PlaybackPriority::Maximum, 60}).min_bitrate == 15'000'000);
+    assert(PlaybackDisplay({720, 10, PlaybackPriority::Maximum, 60}).min_bitrate == 6'000'000);
+    // A raised floor made the sender queue pictures over Wi-Fi: the other
+    // modes keep it low.
     assert(PlaybackDisplay({1080, 20, PlaybackPriority::Automatic, 60}).min_bitrate == 4'000'000);
+    assert(PlaybackDisplay({1080, 25, PlaybackPriority::Stable, 60}).min_bitrate == 4'000'000);
+    {
+        PlaybackPreferences high;
+        high.profile = QualityProfile::High;
+        assert(PlaybackDisplay(high).min_bitrate == 4'000'000);
+        high.profile = QualityProfile::Ultra;
+        assert(PlaybackDisplay(high).min_bitrate == 15'000'000);
+    }
+    // The keyboard mode: as a controller unless the game accepts a keyboard
+    // and a mouse, or as the setting chooses.
+    assert(KeyboardAsController(KeyboardMode::Automatic, {}));
+    assert(KeyboardAsController(KeyboardMode::Automatic, {"CONTROLLER"}));
+    assert(!KeyboardAsController(KeyboardMode::Automatic, {"CONTROLLER", "MOUSE_AND_KEYBOARD"}));
+    assert(KeyboardAsController(KeyboardMode::Controller, {"MOUSE_AND_KEYBOARD"}));
+    assert(!KeyboardAsController(KeyboardMode::KeyboardMouse, {"CONTROLLER"}));
     const auto encoded = input::EncodeDisplayRequest(PlaybackDisplay({1080, 20}));
     const std::string message(encoded.begin(), encoded.end());
     assert(message.find("dynamic-downsampling") == std::string::npos);
@@ -135,6 +158,8 @@ int main()
     const auto unknown = PlaybackDisplay(automatic_mode);
     assert(unknown.height == 1080 && unknown.fps == 60 && unknown.max_bitrate == 25'000'000 &&
            unknown.start_bitrate == unknown.max_bitrate);
+    // The automatic mode uses « Qualité maximale » but keeps the low floor.
+    assert(unknown.min_bitrate == 4'000'000);
     SetDeviceDisplay({1964, 120});
     assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 60);
     SetDeviceDisplay({768, 60});

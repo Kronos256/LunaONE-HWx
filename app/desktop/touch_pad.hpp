@@ -270,6 +270,9 @@ class TouchPad
 
     bool Hits(float x, float y) const { return pad_.Hits(x, y); }
 
+    // On screen, or its editor open: the mouse pointer then stays hidden.
+    bool Shown() const { return pad_.Visible() || pad_.Editing(); }
+
     // A controller in hand hides the on-screen one, which comes back when it
     // goes. True when the picture changed.
     bool SetControllerConnected(bool connected)

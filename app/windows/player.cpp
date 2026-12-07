@@ -32,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <limits>
 #include <map>
@@ -387,6 +388,9 @@ class Player
         video_.reset();
         if (window_)
             DestroyWindow(window_);
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        for (const HCURSOR cursor : {game_cursor_, retired_cursor_})
+            if (cursor) DestroyCursor(cursor);
         if (IsWindow(owner_))
             EnableWindow(owner_, TRUE);
     }
@@ -503,14 +507,25 @@ class Player
             case WM_MOUSEHWHEEL: if (self->Wheel(GET_WHEEL_DELTA_WPARAM(wparam), 0)) return TRUE; break;
             case WM_INPUT: self->RawMotion(reinterpret_cast<HRAWINPUT>(lparam)); break;
             case WM_SETCURSOR:
-                if (LOWORD(lparam) == HTCLIENT && self->captured_)
+                if (LOWORD(lparam) == HTCLIENT && self->Playing())
                 {
-                    SetCursor(nullptr);
+                    self->ShowCursorNow();
                     return TRUE;
                 }
                 break;
             case WM_KILLFOCUS: self->LoseFocus(); break;
-            case WM_SIZE: InvalidateRect(window, nullptr, FALSE); return 0;
+            // Back from Alt+Tab or the taskbar: full screen again, the picture
+            // repainted, the keyboard and a click going to the game.
+            case WM_ACTIVATE:
+                if (LOWORD(wparam) != WA_INACTIVE) self->Reactivate();
+                break;
+            case WM_DISPLAYCHANGE:
+                if (self->fullscreen_) CoverMonitor(window);
+                break;
+            case WM_SIZE:
+                if (wparam == SIZE_RESTORED && self->fullscreen_) CoverMonitor(window);
+                InvalidateRect(window, nullptr, FALSE);
+                return 0;
             case WM_ERASEBKGND: return 1;
             case WM_TIMER: self->Tick(); return 0;
             case WM_CLOSE: self->Finish(); return 0;
@@ -750,12 +765,121 @@ class Player
         {
             ClipToWindow();
             SetCursor(nullptr);
+            shown_cursor_ = nullptr;
         }
         else
         {
             ClipCursor(nullptr);
-            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            UpdateCursor();
         }
+    }
+
+    // The pointer over the game: none while the mouse is captured, a
+    // controller is in hand or the on-screen controller shows; otherwise the
+    // game's own, as Luna sends it (none when the game hides it), or the
+    // arrow until it comes. The mouse works either way.
+    HCURSOR WantedCursor() const
+    {
+        if (captured_ || pad_connected_.load() || (touch_ && touch_->Shown()))
+            return nullptr;
+        return have_game_cursor_ ? game_cursor_ : LoadCursorW(nullptr, IDC_ARROW);
+    }
+
+    void ShowCursorNow()
+    {
+        shown_cursor_ = WantedCursor();
+        SetCursor(shown_cursor_);
+    }
+
+    bool MouseOverPicture() const
+    {
+        POINT cursor{};
+        return window_ && GetCursorPos(&cursor) && WindowFromPoint(cursor) == window_;
+    }
+
+    // A new image from the game, a controller in or out: shown at once,
+    // without waiting for the mouse to move.
+    void UpdateCursor()
+    {
+        if (!Playing()) return;
+        // A replaced pointer is destroyed once another one shows.
+        const auto retire = [this] {
+            if (retired_cursor_ && retired_cursor_ != shown_cursor_)
+            {
+                DestroyCursor(retired_cursor_);
+                retired_cursor_ = nullptr;
+            }
+        };
+        retire();
+        const auto revision = session_.CursorRevision();
+        const UINT dpi = GetDpiForWindow(window_);
+        if (revision != cursor_revision_ || dpi != cursor_dpi_)
+        {
+            cursor_revision_ = revision;
+            cursor_dpi_ = dpi;
+            const HCURSOR old = game_cursor_;
+            const auto image = session_.GameCursor();
+            have_game_cursor_ = image != nullptr;
+            game_cursor_ = image && !image->transparent ? MakeCursor(*image, dpi) : nullptr;
+            // The retired one, if any, is the one showing, so not `old`.
+            if (old && old == shown_cursor_ && !retired_cursor_) retired_cursor_ = old;
+            else if (old && old != shown_cursor_) DestroyCursor(old);
+        }
+        if (WantedCursor() != shown_cursor_ && MouseOverPicture()) ShowCursorNow();
+        retire();
+    }
+
+    // The game's pointer at the size Luna's web client gives it: one pixel of
+    // the image per 96 dpi pixel of the screen.
+    static HCURSOR MakeCursor(const lunanx::input::CursorImage& image, UINT dpi)
+    {
+        const double scale = std::max(1.0, dpi / 96.0);
+        const int width = std::max(1, static_cast<int>(std::lround(image.width * scale)));
+        const int height = std::max(1, static_cast<int>(std::lround(image.height * scale)));
+        BITMAPV5HEADER header{};
+        header.bV5Size = sizeof header;
+        header.bV5Width = width;
+        header.bV5Height = -height;
+        header.bV5Planes = 1;
+        header.bV5BitCount = 32;
+        header.bV5Compression = BI_BITFIELDS;
+        header.bV5RedMask = 0x00ff0000;
+        header.bV5GreenMask = 0x0000ff00;
+        header.bV5BlueMask = 0x000000ff;
+        header.bV5AlphaMask = 0xff000000;
+        void* bits = nullptr;
+        const HDC screen = GetDC(nullptr);
+        const HBITMAP color = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header), DIB_RGB_COLORS, &bits,
+                                               nullptr, 0);
+        ReleaseDC(nullptr, screen);
+        if (!color || !bits) return nullptr;
+        GdiFlush();
+        auto* out = static_cast<std::uint8_t*>(bits);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+            {
+                const int source_x = std::min(image.width - 1, x * image.width / width);
+                const int source_y = std::min(image.height - 1, y * image.height / height);
+                const auto* in = &image.rgba[(static_cast<std::size_t>(source_y) * image.width + source_x) * 4];
+                auto* pixel = out + (static_cast<std::size_t>(y) * width + x) * 4;
+                pixel[0] = in[2];
+                pixel[1] = in[1];
+                pixel[2] = in[0];
+                pixel[3] = in[3];
+            }
+        // The alpha channel does the masking; the AND mask leaves all bits set.
+        std::vector<std::uint8_t> mask(static_cast<std::size_t>((width + 15) / 16) * 2 * height, 0xff);
+        const HBITMAP monochrome = CreateBitmap(width, height, 1, 1, mask.data());
+        ICONINFO info{};
+        info.fIcon = FALSE;
+        info.xHotspot = static_cast<DWORD>(std::min(width - 1, static_cast<int>(image.hotspot_x * scale)));
+        info.yHotspot = static_cast<DWORD>(std::min(height - 1, static_cast<int>(image.hotspot_y * scale)));
+        info.hbmMask = monochrome;
+        info.hbmColor = color;
+        const HCURSOR cursor = monochrome ? CreateIconIndirect(&info) : nullptr;
+        if (monochrome) DeleteObject(monochrome);
+        DeleteObject(color);
+        return cursor;
     }
 
     void ClipToWindow()
@@ -770,6 +894,13 @@ class Player
     {
         freed_ = captured_;
         if (freed_) Capture(false);
+    }
+
+    void Reactivate()
+    {
+        if (fullscreen_) CoverMonitor(window_);
+        SetFocus(window_);
+        InvalidateRect(window_, nullptr, FALSE);
     }
 
     // Keys still held when the window loses focus would stay held in the game.
@@ -791,6 +922,7 @@ class Player
             if (!relative) freed_ = false;
             Capture(focused && relative && !freed_ && Playing());
             if (captured_) ClipToWindow();
+            UpdateCursor();
         }
         if (auto error = video_->Error(); !error.empty())
         {
@@ -1259,6 +1391,12 @@ class Player
     // Ctrl+Alt+Shift+Z freed it; the last position gives movements.
     bool captured_ = false, freed_ = false, focused_ = true, have_mouse_ = false;
     int mouse_x_ = 0, mouse_y_ = 0;
+    // The game's pointer (null when it hides it), the revision and screen
+    // density it was made for, and the one last set.
+    HCURSOR game_cursor_{}, shown_cursor_{}, retired_cursor_{};
+    bool have_game_cursor_ = false;
+    std::uint64_t cursor_revision_ = 0;
+    UINT cursor_dpi_ = 0;
     // The on-screen controller on a touch screen, the fingers it holds, and
     // whether a controller is in hand (read by the input thread).
     std::unique_ptr<lunaone::desktop::TouchPad> touch_;

@@ -245,8 +245,8 @@ class Handheld final : public lunanx::ui::SceneHost
 
     // No sticks for L3 + R3 + RB on these handhelds.
     std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START"; }
-    // Handhelds have no keyboard in game.
-    bool KeyboardInGame() override { return false; }
+    // A USB keyboard and mouse also play, as on a computer.
+    bool KeyboardInGame() override { return true; }
     bool VideoTuning() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}

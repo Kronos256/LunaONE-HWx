@@ -425,6 +425,105 @@ struct CanvasTexture
         return SDL_UpdateTexture(texture, nullptr, canvas.Pixels(), canvas.Width() * 4) == 0;
     }
 };
+
+std::string Utf8(std::uint32_t code)
+{
+    std::string text;
+    if (code < 0x80)
+        text += static_cast<char>(code);
+    else if (code < 0x800)
+    {
+        text += static_cast<char>(0xc0 | (code >> 6));
+        text += static_cast<char>(0x80 | (code & 0x3f));
+    }
+    else if (code < 0x10000)
+    {
+        text += static_cast<char>(0xe0 | (code >> 12));
+        text += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+        text += static_cast<char>(0x80 | (code & 0x3f));
+    }
+    return text;
+}
+
+// A key of a USB keyboard as a browser's KeyboardEvent.key, and where it
+// sits. The W A S D, Q and E places and the number row go by place, as on a
+// US keyboard, as games expect; the other letters by their label.
+bool LunaKey(const SDL_Keysym& keysym, std::string& key, lunanx::input::KeyLocation& location)
+{
+    using lunanx::input::KeyLocation;
+    location = KeyLocation::Standard;
+    switch (keysym.scancode)
+    {
+    case SDL_SCANCODE_Q: key = "q"; return true;
+    case SDL_SCANCODE_W: key = "w"; return true;
+    case SDL_SCANCODE_E: key = "e"; return true;
+    case SDL_SCANCODE_A: key = "a"; return true;
+    case SDL_SCANCODE_S: key = "s"; return true;
+    case SDL_SCANCODE_D: key = "d"; return true;
+    case SDL_SCANCODE_1: key = "1"; return true;
+    case SDL_SCANCODE_2: key = "2"; return true;
+    case SDL_SCANCODE_3: key = "3"; return true;
+    case SDL_SCANCODE_KP_0: key = "0"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_1: key = "1"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_2: key = "2"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_3: key = "3"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_4: key = "4"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_5: key = "5"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_6: key = "6"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_7: key = "7"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_8: key = "8"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_9: key = "9"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_PERIOD: key = "."; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_PLUS: key = "+"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_MINUS: key = "-"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_MULTIPLY: key = "*"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_DIVIDE: key = "/"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_EQUALS: key = "="; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_KP_ENTER: key = "Enter"; location = KeyLocation::Numpad; return true;
+    case SDL_SCANCODE_LSHIFT: key = "Shift"; location = KeyLocation::Left; return true;
+    case SDL_SCANCODE_RSHIFT: key = "Shift"; location = KeyLocation::Right; return true;
+    case SDL_SCANCODE_LCTRL: key = "Control"; location = KeyLocation::Left; return true;
+    case SDL_SCANCODE_RCTRL: key = "Control"; location = KeyLocation::Right; return true;
+    case SDL_SCANCODE_LALT: key = "Alt"; location = KeyLocation::Left; return true;
+    case SDL_SCANCODE_RALT: key = "Alt"; location = KeyLocation::Right; return true;
+    case SDL_SCANCODE_LGUI: key = "Meta"; location = KeyLocation::Left; return true;
+    case SDL_SCANCODE_RGUI: key = "Meta"; location = KeyLocation::Right; return true;
+    default: break;
+    }
+    if (keysym.scancode >= SDL_SCANCODE_F1 && keysym.scancode <= SDL_SCANCODE_F12)
+    {
+        key = "F" + std::to_string(keysym.scancode - SDL_SCANCODE_F1 + 1);
+        return true;
+    }
+    switch (keysym.sym)
+    {
+    case SDLK_RETURN: key = "Enter"; return true;
+    case SDLK_ESCAPE: key = "Escape"; return true;
+    case SDLK_BACKSPACE: key = "Backspace"; return true;
+    case SDLK_TAB: key = "Tab"; return true;
+    case SDLK_SPACE: key = " "; return true;
+    case SDLK_DELETE: key = "Delete"; return true;
+    case SDLK_INSERT: key = "Insert"; return true;
+    case SDLK_HOME: key = "Home"; return true;
+    case SDLK_END: key = "End"; return true;
+    case SDLK_PAGEUP: key = "PageUp"; return true;
+    case SDLK_PAGEDOWN: key = "PageDown"; return true;
+    case SDLK_LEFT: key = "ArrowLeft"; return true;
+    case SDLK_RIGHT: key = "ArrowRight"; return true;
+    case SDLK_UP: key = "ArrowUp"; return true;
+    case SDLK_DOWN: key = "ArrowDown"; return true;
+    case SDLK_CAPSLOCK: key = "CapsLock"; return true;
+    default: break;
+    }
+    // A character: SDL names it by its code point, in lower case.
+    const auto code = static_cast<std::uint32_t>(keysym.sym);
+    if (code >= 0x20 && code != 0x7f && code < 0x10000 && !(code >= 0xd800 && code < 0xe000))
+    {
+        key = Utf8(code >= 'A' && code <= 'Z' ? code - 'A' + 'a' : code);
+        return true;
+    }
+    return false;
+}
 } // namespace
 
 bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::GamepadState& state)
@@ -504,6 +603,21 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     bool launching = true, leaving = false, cancel_was_down = true;
     auto began = Clock::now(), next_launch_frame = Clock::now(), next_hud = Clock::now();
     std::string hud;
+    // A USB mouse: its pointer shows once it moves, hidden and captured
+    // (movements only) while the game asks; Ctrl+Alt+Shift+Z frees it until
+    // the next click. The picture's place gives the pointer's in percent.
+    bool mouse_seen = false, mouse_freed = false, relative_mode = false, cursor_shown = false;
+    // The game's pointer, as Luna sends it (null: SDL's arrow until it comes),
+    // the revision it was made for, and whether the game hides its pointer.
+    SDL_Cursor* game_cursor = nullptr;
+    std::uint64_t cursor_revision = 0;
+    bool game_hides_cursor = false;
+    SDL_Rect picture_place {0, 0, width, height};
+    const auto percent = [&](int x, int y) {
+        const double px = picture_place.w > 0 ? (x - picture_place.x) * 100.0 / picture_place.w : 50;
+        const double py = picture_place.h > 0 ? (y - picture_place.y) * 100.0 / picture_place.h : 50;
+        return std::pair {std::clamp(px, 0.0, 100.0), std::clamp(py, 0.0, 100.0)};
+    };
     session.Start();
 
     while (!leaving && !session.Finished())
@@ -512,7 +626,62 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         while (SDL_PollEvent(&event))
         {
             if (event.type == SDL_QUIT) leaving = true;
-            else if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) leaving = true;
+            else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
+            {
+                const bool down = event.type == SDL_KEYDOWN;
+                // Escape leaves the launch screen; in the game it is the game's.
+                if (launching)
+                {
+                    if (down && event.key.keysym.sym == SDLK_ESCAPE) leaving = true;
+                    continue;
+                }
+                if (event.key.repeat) continue;
+                // Ctrl+Alt+Shift+Q leaves, Ctrl+Alt+Shift+Z frees the mouse,
+                // as on a computer.
+                const auto mods = SDL_GetModState();
+                if (down && (mods & KMOD_CTRL) && (mods & KMOD_ALT) && (mods & KMOD_SHIFT))
+                {
+                    if (event.key.keysym.sym == SDLK_q) { leaving = true; continue; }
+                    if (event.key.keysym.sym == SDLK_z)
+                    {
+                        mouse_freed = true;
+                        session.ReleaseKeyboardMouse();
+                        continue;
+                    }
+                }
+                std::string key;
+                lunanx::input::KeyLocation location {};
+                // Space + Escape leaves too.
+                if (LunaKey(event.key.keysym, key, location) && session.SendKey(key, location, down)) leaving = true;
+            }
+            else if (event.type == SDL_MOUSEMOTION && event.motion.which != SDL_TOUCH_MOUSEID && !launching)
+            {
+                mouse_seen = true;
+                const auto [x, y] = percent(event.motion.x, event.motion.y);
+                session.SendMouseMotion(event.motion.xrel, event.motion.yrel, x, y);
+            }
+            else if ((event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) &&
+                     event.button.which != SDL_TOUCH_MOUSEID && !launching)
+            {
+                mouse_seen = true;
+                const bool down = event.type == SDL_MOUSEBUTTONDOWN;
+                // A game with a captured mouse takes it back with the click.
+                if (down && mouse_freed && session.PointerRelative())
+                {
+                    mouse_freed = false;
+                    continue;
+                }
+                // SDL numbers the buttons as the web client: 1 left, 2 middle,
+                // 3 right, 4 back, 5 forward.
+                session.SendMouseButton(event.button.button, down);
+            }
+            else if (event.type == SDL_MOUSEWHEEL && event.wheel.which != SDL_TOUCH_MOUSEID && !launching)
+            {
+                const int flip = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+                // SDL counts up away from the user; the game 120 a notch, down positive.
+                session.SendMouseWheel(event.wheel.x * flip * lunanx::input::kWheelNotch,
+                                       -event.wheel.y * flip * lunanx::input::kWheelNotch);
+            }
             else if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED)
             {
                 if (controller && !SDL_GameControllerGetAttached(controller))
@@ -540,6 +709,43 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                 session.SetControllerFamily(lunaone::desktop::ControllerFamilyOf(controller));
             session.SetControllerConnected(controller != nullptr);
             session.SetGamepad(overlay.Update(state));
+        }
+        // The mouse captured while the game wants its movements only, its
+        // pointer shown otherwise once it has moved, unless a controller is
+        // in hand (the built-in controls count): the mouse works either way.
+        if (const auto revision = session.CursorRevision(); revision != cursor_revision)
+        {
+            cursor_revision = revision;
+            const auto image = session.GameCursor();
+            SDL_Cursor* made = nullptr;
+            if (image && !image->transparent)
+                if (auto* surface = SDL_CreateRGBSurfaceWithFormatFrom(const_cast<std::uint8_t*>(image->rgba.data()),
+                                                                      image->width, image->height, 32, image->width * 4,
+                                                                      SDL_PIXELFORMAT_RGBA32))
+                {
+                    made = SDL_CreateColorCursor(surface, image->hotspot_x, image->hotspot_y);
+                    SDL_FreeSurface(surface);
+                }
+            SDL_SetCursor(made ? made : SDL_GetDefaultCursor());
+            if (game_cursor) SDL_FreeCursor(game_cursor);
+            game_cursor = made;
+            game_hides_cursor = image && image->transparent;
+        }
+        {
+            const bool wanted = session.PointerRelative();
+            if (!wanted) mouse_freed = false;
+            const bool relative = !launching && mouse_seen && wanted && !mouse_freed;
+            if (relative != relative_mode)
+            {
+                relative_mode = relative;
+                SDL_SetRelativeMouseMode(relative ? SDL_TRUE : SDL_FALSE);
+            }
+            const bool cursor = !launching && mouse_seen && !relative && !controller && !game_hides_cursor;
+            if (cursor != cursor_shown)
+            {
+                cursor_shown = cursor;
+                SDL_ShowCursor(cursor ? SDL_ENABLE : SDL_DISABLE);
+            }
         }
         // The on-screen keyboard (L1 + L2 + R1 + R2): drawn again when it changes.
         if (const auto revision = session.KeyboardRevision(); revision != keyboard_revision)
@@ -587,6 +793,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             const double scale = std::min(static_cast<double>(width) / video_width, static_cast<double>(height) / video_height);
             const int shown_w = static_cast<int>(video_width * scale), shown_h = static_cast<int>(video_height * scale);
             const SDL_Rect target {(width - shown_w) / 2, (height - shown_h) / 2, shown_w, shown_h};
+            picture_place = target;
             SDL_RenderCopy(screen.renderer, video, nullptr, &target);
             ++shown;
             overlay.Sample({session.Stats().received_bytes, shown});
@@ -636,7 +843,13 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         if (!drawn) SDL_Delay(2);
     }
 
-    // Back to the library: a last black screen while the session closes.
+    // Back to the library: the mouse freed and its pointer hidden, then a
+    // last black screen while the session closes.
+    session.ReleaseKeyboardMouse();
+    if (relative_mode) SDL_SetRelativeMouseMode(SDL_FALSE);
+    if (cursor_shown) SDL_ShowCursor(SDL_DISABLE);
+    SDL_SetCursor(SDL_GetDefaultCursor());
+    if (game_cursor) SDL_FreeCursor(game_cursor);
     SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255);
     SDL_RenderClear(screen.renderer);
     SDL_RenderPresent(screen.renderer);

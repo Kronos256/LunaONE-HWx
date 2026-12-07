@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.3</h1>
+<h1 align="center">LunaONE V1.4</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.3" src="https://img.shields.io/badge/download-V1.3-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.4" src="https://img.shields.io/badge/download-V1.4-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -23,7 +23,7 @@ LunaONE plays your **Amazon Luna** games in a real app instead of a web browser.
 
 Play the way you like:
 - **a controller**: Xbox, PlayStation, Nintendo or 8BitDo, over USB or Bluetooth;
-- **a keyboard and a mouse**, which work as a controller in every game;
+- **a keyboard and a mouse**: real keys in the PC games that accept them, a controller in the others;
 - **a touch screen**, with a virtual gamepad you can move, resize and hide.
 
 <p align="center">
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.3](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.4](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.3-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.4-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -47,14 +47,17 @@ Play the way you like:
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
 
-## New in V1.3
+## New in V1.4
 
-- **An on-screen keyboard that works in games.** Games such as Fallout 4 ask you to type a name or other details during play. Press **LB + LT + RB + RT** (L1 + L2 + R1 + R2) during a game: a simple keyboard in your language appears over the game, and the game receives real key presses. See [On-screen keyboard in games](#on-screen-keyboard-in-games).
-- **Larger or smaller interface text.** **Settings › General › Text size** goes from −20 % to +30 %, for a text easier to read on a TV, a phone or a small handheld screen, on every platform. The controller settings are grouped under headings, and a scrollbar shows when there is more below.
-- **A virtual gamepad you can fully customize.** In its editor, show or hide, move, enlarge or shrink every control, including A, B, X and Y one by one. Layouts saved with an earlier version are kept.
-- **The gamepad and ABC buttons, your way.** Hold either one to open the editor, where both can be moved and resized. **Settings › Controller** sets the opacity of each, down to 0 % (out of sight, but a tap still works), or hides ABC entirely; LB + LT + RB + RT still opens the keyboard.
-- **The D-pad stays a D-pad.** When Steam, DS4Windows or a controller's keyboard mode also sends the D-pad as arrow keys, the D-pad no longer moves like the left stick.
-- **Video optimization on Anbernic handhelds (KNULLI).** **Settings › Advanced settings › Video optimization** turns on the **deblocking filter**, which reduces visual compression artifacts, and the **low latency mode**, for a cleaner and smoother picture on some handhelds. Thanks to **Kronos256** for the idea. See [docs/KNULLI.md](docs/KNULLI.md).
+- **Keyboard and mouse in PC games.** **Settings › Controller › Keyboard in game** now starts on **Automatic**. In games that accept a keyboard and mouse (Hogwarts Legacy, Indiana Jones and the Great Circle, Space Marine 2…), LunaONE sends real keys and the mouse, and captures the pointer when the game asks for it. In the other games, the keyboard and mouse play as a controller, as before. **As a controller** and **Keyboard and mouse** force one way for every game. On macOS, Windows, Linux, FreeBSD, Android and Google TV, and KNULLI.
+- **The game's own mouse pointer.** When the mouse is free, LunaONE shows the pointer the game draws, as Luna's web client does, instead of the system arrow, and hides it when the game does. The pointer stays hidden while a controller is connected or the on-screen controller shows; the mouse still works.
+- **A mouse on Android and Google TV.** A USB or Bluetooth mouse now moves, clicks and scrolls in games, and is captured for a shooter's camera. A right click no longer leaves the game. Shift, Ctrl, Alt, F1 to F12, the keypad and the editing keys reach the game too.
+- **A keyboard and mouse on Anbernic handhelds (KNULLI).** A USB keyboard and mouse plugged into the handheld now work in games, as on a computer. See [docs/KNULLI.md](docs/KNULLI.md).
+- **No more green bar on Windows.** The 1080p picture no longer shows a green line along its bottom edge.
+- **Alt+Tab on Windows.** Coming back to LunaONE with Alt+Tab or the taskbar brings the game back in full screen, with the keyboard and mouse working.
+- **A sharper picture in Maximum quality.** Luna often sends about 6 Mbit/s, whatever the settings. With a custom quality and **Bitrate mode › Maximum quality**, LunaONE now asks Luna for at least 60 % of the chosen maximum bitrate (up to 15 Mbit/s). A wired connection is best. A note under the setting explains it.
+
+Thanks to **Kronos256** for reporting these issues.
 
 ## Screenshots
 
@@ -103,7 +106,7 @@ The release page explains how to install each one. Once installed, **Settings �
 | On-screen keyboard | LB + LT + RB + RT | — |
 | Leave the game | L3 + R3 + RB | Space + Esc |
 
-Prefer real keys for a keyboard-and-mouse PC game? Choose **Settings › Controller › Keyboard in game › Keyboard and mouse**.
+This table is the keyboard and mouse **as a controller**. **Settings › Controller › Keyboard in game** is on **Automatic**: games that accept a keyboard and mouse get real keys and the mouse instead, and the others get this table. **As a controller** or **Keyboard and mouse** forces one way for every game.
 
 ### On-screen keyboard in games
 
@@ -176,6 +179,6 @@ How it works, the source layout and build instructions are in [docs/DEVELOPMENT.
 
 LunaONE is created by **KazaR-RooT** and released under the [GPL-3.0](LICENSE). It grew out of **[LunaNX](https://github.com/kazar-root/LunaNX)**, the Amazon Luna client for the Nintendo Switch.
 
-Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
+Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds, and for reporting the keyboard, mouse, Windows and bitrate issues fixed in V1.4. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
 
 <p align="center"><sub>LunaONE is not affiliated with, endorsed by or sponsored by Amazon or Amazon Luna.</sub></p>

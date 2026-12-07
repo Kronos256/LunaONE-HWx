@@ -91,6 +91,23 @@ Bytes ServerMessage(const Bytes& protobuf)
     message.insert(message.end(), {0xff, 0x91, 0x46, 0xff});
     return message;
 }
+
+// A server message whose image follows the protobuf, padded to 8 bytes.
+Bytes ServerMessageWithImage(const Bytes& protobuf, const Bytes& pixels)
+{
+    Bytes message(16, 0);
+    const auto size = static_cast<std::uint32_t>(protobuf.size());
+    const auto trailing = static_cast<std::uint32_t>(pixels.size());
+    for (int i = 0; i < 4; ++i)
+    {
+        message[8 + i] = static_cast<std::uint8_t>(size >> (8 * i));
+        message[12 + i] = static_cast<std::uint8_t>(trailing >> (8 * i));
+    }
+    message.insert(message.end(), protobuf.begin(), protobuf.end());
+    message.resize(message.size() + (8 - protobuf.size() % 8) % 8, 0);
+    message.insert(message.end(), pixels.begin(), pixels.end());
+    return message;
+}
 } // namespace
 
 int main()
@@ -148,5 +165,41 @@ int main()
     assert(!ParsePointerMode(ServerMessage({0xe2, 0x03, 0x00}).data(), 23, mode));
     assert(!ParsePointerMode(nullptr, 0, mode));
     assert(!ParsePointerMode(ServerMessage({0x9a, 0x02, 0x7f}).data(), 23, mode));
+
+    // The game's pointer: field 40 { 1: id, 10: { 1: id, 10: w, 11: h,
+    // 20: hotspot x, 21: hotspot y, 30: ARGB } }, its pixels after the message.
+    const Bytes pointer = {0xc2, 0x02, 0x13, 0x08, 0x03, 0x52, 0x0f, 0x08, 0x03, 0x50, 0x02, 0x58,
+                           0x02, 0xa0, 0x01, 0x01, 0xa8, 0x01, 0x05, 0xf0, 0x01, 0x01};
+    const Bytes argb = {0xff, 0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0x00, 0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00};
+    auto message = ServerMessageWithImage(pointer, argb);
+    assert(message.size() == 16 + 22 + 2 + 16);
+    PointerCursors cursors;
+    assert(ParsePointerCursors(message.data(), message.size(), cursors));
+    assert(cursors.current_id == 3 && cursors.image && cursors.image->id == 3);
+    assert(cursors.image->width == 2 && cursors.image->height == 2);
+    // The hotspot stays inside the image.
+    assert(cursors.image->hotspot_x == 1 && cursors.image->hotspot_y == 1);
+    assert(!cursors.image->transparent);
+    assert(cursors.image->rgba == Bytes({0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0x80, 0x01, 0x02, 0x03, 0x00, 0, 0, 0, 0}));
+    // An image with no visible pixel: the game hides its pointer.
+    message = ServerMessageWithImage(pointer, Bytes(16, 0));
+    assert(ParsePointerCursors(message.data(), message.size(), cursors) && cursors.image && cursors.image->transparent);
+    // Pixels cut short: the pointer changes, without an image.
+    message = ServerMessageWithImage(pointer, Bytes(8, 0xff));
+    assert(ParsePointerCursors(message.data(), message.size(), cursors) && cursors.current_id == 3 && !cursors.image);
+    // A pointer already sent: its id only.
+    assert(ParsePointerCursors(ServerMessage({0xc2, 0x02, 0x02, 0x08, 0x05}).data(), 25, cursors));
+    assert(cursors.current_id == 5 && !cursors.image && !cursors.forget_all && cursors.forget.empty());
+    // Images to forget: field 41 { 1: packed ids }, or all of them (field 42).
+    assert(ParsePointerCursors(ServerMessage({0xca, 0x02, 0x04, 0x0a, 0x02, 0x03, 0x05}).data(), 25, cursors));
+    assert(cursors.forget == std::vector<std::uint64_t>({3, 5}) && !cursors.forget_all && !cursors.image);
+    assert(ParsePointerCursors(ServerMessage({0xd2, 0x02, 0x00}).data(), 23, cursors) && cursors.forget_all);
+    // Pointer mode and rumble carry no pointer.
+    assert(!ParsePointerCursors(ServerMessage({0x9a, 0x02, 0x02, 0x08, 0x01}).data(), 25, cursors));
+    assert(!ParsePointerCursors(ServerMessage({0xe2, 0x03, 0x00}).data(), 23, cursors));
+    assert(!ParsePointerCursors(nullptr, 0, cursors));
+    // The client asks for an image it lacks: field 40 { 1: packed ids, 10: ARGB }.
+    const auto request = Event(LunaInputEncoder::EncodeCursorImageRequest(3), 40);
+    assert(request.at(1).bytes == Bytes({0x03}) && request.at(10).varint == 1);
     return 0;
 }

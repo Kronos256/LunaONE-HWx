@@ -120,6 +120,8 @@ class Transform
         // still signal a different output size once it has read the SPS.
         const auto profile = lunanx::PlaybackDisplay(lunanx::LoadPlaybackPreferences());
         Check(MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, profile.width, profile.height), "H.264 input size");
+        requested_width_ = static_cast<UINT32>(profile.width);
+        requested_height_ = static_cast<UINT32>(profile.height);
         fps_ = profile.fps;
         Check(MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps_, 1), "H.264 input frame rate");
         Check(MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "H.264 pixel aspect ratio");
@@ -214,6 +216,7 @@ class Transform
         UINT32 stride = width_;
         selected->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride);
         stride_ = stride >= width_ && stride <= 8192 && stride % 2 == 0 ? stride : width_;
+        SelectPicture(selected.Get());
         MFT_OUTPUT_STREAM_INFO output{};
         Check(decoder_->GetOutputStreamInfo(0, &output), "video buffer setup");
         output_sample_.Reset();
@@ -228,7 +231,41 @@ class Transform
         }
         lunanx::LogRuntimeEvent("windows", "decoder_format",
             std::string(planar_ ? "YV12" : "NV12") + " " + std::to_string(width_) + "x" + std::to_string(height_) +
+            " shown=" + std::to_string(shown_width_) + "x" + std::to_string(shown_height_) + "+" +
+            std::to_string(shown_x_) + "+" + std::to_string(shown_y_) +
             " stride=" + std::to_string(stride_) + " flags=" + std::to_string(output.dwFlags));
+    }
+
+    // The picture within the decoded surface. H.264 codes 1080 lines as 1088:
+    // the last 8 are padding, a green bar once converted, which the display
+    // aperture leaves out. Without one, a surface up to 15 lines or columns
+    // larger than the stream asked of Luna is cropped to it.
+    void SelectPicture(IMFMediaType* type)
+    {
+        shown_x_ = shown_y_ = 0;
+        shown_width_ = width_;
+        shown_height_ = height_;
+        for (const auto& key : {MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_GEOMETRIC_APERTURE, MF_MT_PAN_SCAN_APERTURE})
+        {
+            MFVideoArea area{};
+            UINT32 size = 0;
+            if (FAILED(type->GetBlob(key, reinterpret_cast<UINT8*>(&area), sizeof area, &size)) || size != sizeof area)
+                continue;
+            const LONG x = area.OffsetX.value, y = area.OffsetY.value;
+            const LONG cx = area.Area.cx, cy = area.Area.cy;
+            if (x < 0 || y < 0 || cx < 2 || cy < 2 || x + cx > static_cast<LONG>(width_) || y + cy > static_cast<LONG>(height_))
+                continue;
+            // Whole chroma samples: even offsets and sizes.
+            shown_x_ = static_cast<UINT32>(x) & ~1u;
+            shown_y_ = static_cast<UINT32>(y) & ~1u;
+            shown_width_ = static_cast<UINT32>(cx) & ~1u;
+            shown_height_ = static_cast<UINT32>(cy) & ~1u;
+            return;
+        }
+        if (requested_height_ && requested_height_ < height_ && height_ - requested_height_ < 16)
+            shown_height_ = requested_height_;
+        if (requested_width_ && requested_width_ < width_ && width_ - requested_width_ < 16)
+            shown_width_ = requested_width_;
     }
 
     void Drain()
@@ -267,9 +304,9 @@ class Transform
         Check(sample->ConvertToContiguousBuffer(buffer.GetAddressOf()), "video buffer access");
         ComPtr<IMF2DBuffer> planes;
         auto frame = std::make_shared<VideoFrame>();
-        frame->width = static_cast<int>(width_);
-        frame->height = static_cast<int>(height_);
-        frame->pixels.resize(static_cast<std::size_t>(width_) * height_);
+        frame->width = static_cast<int>(shown_width_);
+        frame->height = static_cast<int>(shown_height_);
+        frame->pixels.resize(static_cast<std::size_t>(shown_width_) * shown_height_);
         if (SUCCEEDED(buffer.As(&planes)))
         {
             DWORD bytes;
@@ -295,15 +332,18 @@ class Transform
         ready_(std::move(frame));
     }
 
+    // The planes follow the whole decoded surface; only the shown picture is converted.
     void Convert(const BYTE* data, UINT32 stride, VideoFrame& frame) const
     {
-        const BYTE* chroma = data + stride * frame.height;
-        const BYTE* second_plane = chroma + stride * frame.height / 4;
+        const BYTE* chroma = data + static_cast<std::size_t>(stride) * height_;
+        const BYTE* second_plane = chroma + static_cast<std::size_t>(stride / 2) * (height_ / 2);
         for (int y = 0; y < frame.height; ++y)
         {
-            const BYTE* luma = data + stride * y;
-            const BYTE* uv = chroma + (planar_ ? stride / 2 : stride) * (y / 2);
-            const BYTE* u_plane = second_plane + (planar_ ? stride / 2 * (y / 2) : 0);
+            const UINT32 row = static_cast<UINT32>(y) + shown_y_;
+            const BYTE* luma = data + static_cast<std::size_t>(stride) * row + shown_x_;
+            const BYTE* uv = chroma + static_cast<std::size_t>(planar_ ? stride / 2 : stride) * (row / 2) +
+                             (planar_ ? shown_x_ / 2 : shown_x_);
+            const BYTE* u_plane = second_plane + (planar_ ? static_cast<std::size_t>(stride / 2) * (row / 2) + shown_x_ / 2 : 0);
             auto* out = frame.pixels.data() + static_cast<std::size_t>(y) * frame.width;
             for (int x = 0; x < frame.width; x += 2)
             {
@@ -332,6 +372,8 @@ class Transform
     MFT_INPUT_STREAM_INFO input_{};
     std::vector<BYTE> contiguous_;
     UINT32 width_ = 0, height_ = 0, stride_ = 0, fps_ = 60;
+    UINT32 requested_width_ = 0, requested_height_ = 0;
+    UINT32 shown_x_ = 0, shown_y_ = 0, shown_width_ = 0, shown_height_ = 0;
     std::uint32_t first_timestamp_ = 0;
     bool first_packet_ = true;
     bool planar_ = false;

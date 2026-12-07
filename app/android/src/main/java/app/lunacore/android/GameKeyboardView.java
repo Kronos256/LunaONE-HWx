@@ -108,6 +108,9 @@ final class GameKeyboardView extends View {
         }
     }
 
+    // Shown over the game: a click of the mouse then types, as a finger does.
+    boolean keyboardShown() { return shown; }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!shown || event.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
         boolean typed = nativeTap(event.getX(), event.getY(), getWidth(), getHeight(), maxUnit());

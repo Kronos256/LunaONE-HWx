@@ -47,6 +47,25 @@ inline void SetBorderlessFullscreen(HWND window, bool fullscreen, WINDOWPLACEMEN
     MarkFullscreen(window, fullscreen);
 }
 
+// Back to a full-screen window (Alt+Tab, the taskbar, a display change):
+// restored if Windows minimized it, over its whole monitor again, on top.
+// Only a window in its full-screen style (WS_POPUP): not while it enters or
+// leaves full screen.
+inline void CoverMonitor(HWND window)
+{
+    if (!(GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP)) return;
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    MONITORINFO monitor {sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+    RECT current {};
+    GetWindowRect(window, &current);
+    const bool placed = EqualRect(&current, &monitor.rcMonitor);
+    SetWindowPos(window, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+                 monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                 SWP_NOOWNERZORDER | SWP_NOACTIVATE | (placed ? SWP_NOMOVE | SWP_NOSIZE : 0u));
+    MarkFullscreen(window, true);
+}
+
 // The maximize button, a double click on the title bar or Maximize in the
 // window menu. Like the Mac's green button, they open full screen.
 inline bool IsMaximizeCommand(WPARAM command)

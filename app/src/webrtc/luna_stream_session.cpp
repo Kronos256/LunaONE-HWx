@@ -179,6 +179,15 @@ struct LunaStreamSession::Connection
             LogRuntimeEvent("luna", "pointer_mode", std::string("relative=") + (mode.relative ? "1" : "0") +
                 " ack=" + (mode.request_ack ? "1" : "0"));
         }
+        // The game's mouse pointer: its image, or which one to show.
+        input::PointerCursors cursors;
+        if (data && sid == kInputChannel &&
+            input::ParsePointerCursors(reinterpret_cast<const std::uint8_t*>(data), size, cursors))
+        {
+            try { self.owner.ReceiveCursors(std::move(cursors)); }
+            catch (...) {}
+            return;
+        }
         if (!data || self.server_messages >= 24)
             return;
         ++self.server_messages;
@@ -350,10 +359,15 @@ struct LunaStreamSession::Connection
 };
 
 LunaStreamSession::LunaStreamSession(const luna::LunaClient& client, luna::Game game, Callbacks callbacks)
-    : client_(client), game_(std::move(game)), callbacks_(std::move(callbacks)),
-      preferences_(ResolvedPlaybackPreferences(LoadPlaybackPreferences())), display_(PlaybackDisplay(preferences_))
+    : client_(client), game_(std::move(game)), callbacks_(std::move(callbacks))
 {
+    // The stream from the saved settings, which tell the automatic mode from
+    // values chosen by hand; the session itself uses the values in effect.
+    const auto saved = LoadPlaybackPreferences();
+    preferences_ = ResolvedPlaybackPreferences(saved);
+    display_ = PlaybackDisplay(saved);
     display_.dynamic_downsampling = kDynamicDownsampling;
+    keyboard_as_controller_ = KeyboardAsController(preferences_.keyboard_mode, game_.input_types);
 }
 
 LunaStreamSession::~LunaStreamSession() { Stop(); }
@@ -444,7 +458,7 @@ void LunaStreamSession::UpdateGamepad()
 void LunaStreamSession::SampleMouseStick(std::chrono::steady_clock::time_point now)
 {
     using namespace std::chrono_literals;
-    if (!preferences_.keyboard_as_controller)
+    if (!keyboard_as_controller_.load())
         return;
     std::lock_guard lock(mutex_);
     if (now - mouse_sampled_ < 12ms)
@@ -496,7 +510,7 @@ bool LunaStreamSession::SendKey(const std::string& key, input::KeyLocation locat
         return true;
     // As a controller: arrows, ZQSD, Space… move the controller, beside the
     // one in hand, which keeps priority.
-    if (preferences_.keyboard_as_controller && keyboard_pad_.Key(key, down))
+    if (keyboard_as_controller_.load() && keyboard_pad_.Key(key, down))
     {
         UpdateGamepad();
         return false;
@@ -512,7 +526,7 @@ void LunaStreamSession::SendMouseButton(int button, bool down)
 {
     if (button < 1 || button > 31)
         return;
-    if (preferences_.keyboard_as_controller)
+    if (keyboard_as_controller_.load())
     {
         // A click makes the mouse the right stick; left click RT, right click LT.
         std::lock_guard lock(mutex_);
@@ -536,7 +550,7 @@ void LunaStreamSession::SendMouseButton(int button, bool down)
 
 void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double y_percent)
 {
-    if (preferences_.keyboard_as_controller)
+    if (keyboard_as_controller_.load())
     {
         if (!mouse_engaged_.load())
             return;
@@ -557,11 +571,59 @@ void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double
 
 void LunaStreamSession::SendMouseWheel(int dx, int dy)
 {
-    if ((!dx && !dy) || !input_open_.load() || preferences_.keyboard_as_controller)
+    if ((!dx && !dy) || !input_open_.load() || keyboard_as_controller_.load())
         return;
     std::lock_guard lock(mutex_);
     if (dx) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(0, dx), false});
     if (dy) keyboard_mouse_.push_back({input::LunaInputEncoder::EncodeMouseWheel(1, dy), false});
+}
+
+void LunaStreamSession::ReceiveCursors(input::PointerCursors cursors)
+{
+    std::lock_guard lock(mutex_);
+    if (cursors.forget_all) cursors_.clear();
+    for (const auto id : cursors.forget) cursors_.erase(id);
+    std::shared_ptr<const input::CursorImage> shown;
+    bool asked = false;
+    if (cursors.image)
+    {
+        // A game with many pointers: keep the most recent ones.
+        if (cursors_.size() >= 64) cursors_.clear();
+        shown = std::make_shared<const input::CursorImage>(std::move(*cursors.image));
+        cursors_[shown->id] = shown;
+    }
+    else if (cursors.current_id)
+    {
+        if (const auto known = cursors_.find(cursors.current_id); known != cursors_.end())
+            shown = known->second;
+        else
+        {
+            cursor_request_.store(cursors.current_id);
+            asked = true;
+        }
+    }
+    if (cursors_logged_ < 40 && (shown || asked))
+    {
+        ++cursors_logged_;
+        LogRuntimeEvent("luna", "game_cursor",
+            "id=" + std::to_string(cursors.current_id) + (asked ? " image=asked" :
+            " size=" + std::to_string(shown->width) + "x" + std::to_string(shown->height) + " hotspot=" +
+            std::to_string(shown->hotspot_x) + "," + std::to_string(shown->hotspot_y) +
+            " transparent=" + (shown->transparent ? "1" : "0") + (cursors.image ? " image=new" : " image=known")));
+    }
+    if (shown && shown != cursor_)
+    {
+        cursor_ = std::move(shown);
+        cursor_revision_.fetch_add(1);
+    }
+}
+
+std::shared_ptr<const input::CursorImage> LunaStreamSession::GameCursor() const
+{
+    if (keyboard_as_controller_.load())
+        return nullptr;
+    std::lock_guard lock(mutex_);
+    return cursor_;
 }
 
 std::optional<ui::GameKeyboardView> LunaStreamSession::Keyboard() const
@@ -685,7 +747,7 @@ void LunaStreamSession::Run()
                             " swap_xy=" + (preferences_.swap_xy ? "1" : "0") +
                             " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0") +
                             " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0") +
-                            " keyboard_as_controller=" + (preferences_.keyboard_as_controller ? "1" : "0"));
+                            " keyboard_mode=" + std::to_string(static_cast<int>(preferences_.keyboard_mode)));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())
             throw std::runtime_error("Luna requires a parental PIN for this game.");
@@ -693,6 +755,19 @@ void LunaStreamSession::Run()
             game_ = client_.FetchGameDetail(game_);
         if (game_.game_id.empty() || game_.play_token.empty())
             throw std::runtime_error("Luna did not provide permission to launch this game.");
+        // Keyboard and mouse as they are in a game made for them, as a
+        // controller in the others, unless the setting chooses.
+        {
+            std::lock_guard lock(mutex_);
+            keyboard_as_controller_ = KeyboardAsController(preferences_.keyboard_mode, game_.input_types);
+        }
+        std::string inputs;
+        for (const auto& type : game_.input_types)
+            inputs += (inputs.empty() ? "" : ",") + type;
+        LogRuntimeEvent("luna", "keyboard_mode",
+                        "setting=" + std::to_string(static_cast<int>(preferences_.keyboard_mode)) +
+                            " game_inputs=" + (inputs.empty() ? std::string("unknown") : inputs) +
+                            " keyboard=" + (keyboard_as_controller_.load() ? "controller" : "keyboard_mouse"));
         if (!stop_.load())
         {
             const RealtimeNetworkThread realtime;
@@ -829,6 +904,8 @@ void LunaStreamSession::Stream(Connection& connection)
         input_open_.store(true);
         if (pointer_ack_.exchange(false))
             connection.Send(kInputChannel, input::LunaInputEncoder::EncodePointerModeAck());
+        if (const auto id = cursor_request_.exchange(0))
+            connection.Send(kInputChannel, input::LunaInputEncoder::EncodeCursorImageRequest(id));
         std::vector<KeyboardMouseMessage> messages;
         std::vector<std::uint8_t> motion;
         {

@@ -8,7 +8,7 @@ LunaCore is based on LunaNX 3.1 by KazaR-RooT. The contribution notices and orig
 | Jansson 2.14 | JSON parsing and serialization | MIT. Original source archive in `third_party/jansson/`. [License](licenses/Jansson-MIT.txt) |
 | Mbed TLS 3.4.0 | Base64 and SHA-256 for the inherited PKCE code | Apache-2.0. Unmodified component files from LunaNX 3.1's libpeer tree, with a LunaCore build configuration. [License](third_party/mbedtls/LICENSE) |
 | OpenNOW-Switch | Upstream basis for stream queue and audio policies | MIT. [License](licenses/OpenNOW-Switch-MIT.txt) |
-| libpeer | ICE, DTLS, SCTP, RTP and RTCP | MIT. LunaNX's fork with Apple and Windows port adaptations. [License](third_party/libpeer/LICENSE) |
+| libpeer | ICE, DTLS, SCTP, RTP and RTCP | MIT. LunaNX's fork with Apple and Windows port adaptations, and reassembly of fragmented SCTP messages in the built-in SCTP. [License](third_party/libpeer/LICENSE) |
 | Mbed TLS 3.6.7 | PKCE and DTLS in native player builds | Apache-2.0 option of the dual license. [License](licenses/MbedTLS-3.6.7.txt) |
 | libSRTP 2.7.0 | SRTP protection | BSD-3-Clause. [License](licenses/libSRTP-2.7.0.txt) |
 | qrcodegen | Local Amazon sign-in QR rendering | MIT. Reused from the original LunaNX 3.1 source. [License](licenses/qrcodegen-MIT.txt) |

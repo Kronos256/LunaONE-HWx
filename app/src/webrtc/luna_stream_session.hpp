@@ -17,6 +17,8 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -81,13 +83,19 @@ class LunaStreamSession
     // its right stick.
     bool PointerRelative() const
     {
-        return preferences_.keyboard_as_controller ? mouse_engaged_.load() : pointer_relative_.load();
+        return keyboard_as_controller_.load() ? mouse_engaged_.load() : pointer_relative_.load();
     }
     // The on-screen keyboard over the game, opened and closed with
     // L1 + L2 + R1 + R2 (LB + LT + RB + RT): what to draw, nothing while it is
     // closed. The revision changes with what it shows, to redraw it then.
     std::optional<ui::GameKeyboardView> Keyboard() const;
     std::uint64_t KeyboardRevision() const { return keyboard_revision_.load(); }
+    // The game's own mouse pointer, as Luna sends it, to show as the cursor
+    // over the picture while the mouse is free (an image with every pixel
+    // transparent: no pointer). Null until Luna sends one, and with the
+    // keyboard and mouse as a controller. The revision changes with it.
+    std::shared_ptr<const input::CursorImage> GameCursor() const;
+    std::uint64_t CursorRevision() const { return cursor_revision_.load(); }
     // A finger or a click at (x, y) in the game's view of width × height:
     // types the key there. False when the keyboard is closed or not there.
     // `max_unit` as given to ui::PaintGameKeyboard.
@@ -146,6 +154,9 @@ class LunaStreamSession
     float mouse_tilt_x_ = 0, mouse_tilt_y_ = 0;
     std::chrono::steady_clock::time_point mouse_sampled_ {};
     std::atomic<bool> mouse_engaged_ {false};
+    // The keyboard and the mouse act as a controller: the setting, or, in its
+    // automatic mode, what the game accepts (set once Luna has described it).
+    std::atomic<bool> keyboard_as_controller_ {true};
     void SampleMouseStick(std::chrono::steady_clock::time_point now);
     void UpdateGamepad();
     // The on-screen keyboard (under mutex_): while it is open, or its buttons
@@ -174,6 +185,14 @@ class LunaStreamSession
     std::atomic<bool> input_open_ {false};
     std::atomic<bool> pointer_relative_ {false};
     std::atomic<bool> pointer_ack_ {false};
+    // The pointer images Luna sent, by id, and the one to show (under mutex_).
+    // A pointer named before its image arrived is asked for again.
+    std::map<std::uint64_t, std::shared_ptr<const input::CursorImage>> cursors_;
+    std::shared_ptr<const input::CursorImage> cursor_;
+    std::atomic<std::uint64_t> cursor_revision_ {0};
+    std::atomic<std::uint64_t> cursor_request_ {0};
+    int cursors_logged_ = 0;
+    void ReceiveCursors(input::PointerCursors cursors);
     std::atomic<bool> controller_connected_ {false};
     std::atomic<std::uint64_t> received_bytes_ {0};
     std::atomic<std::uint64_t> video_units_ {0};

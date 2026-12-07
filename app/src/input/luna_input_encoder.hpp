@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -143,6 +144,9 @@ class LunaInputEncoder
     // axis 0 = horizontal, 1 = vertical.
     static std::vector<std::uint8_t> EncodeMouseWheel(int axis, int value);
     static std::vector<std::uint8_t> EncodePointerModeAck();
+    // Asks the server again for a pointer image it named but never sent
+    // (ClientMessage field 40, PointerRequireCursorImages, in ARGB).
+    static std::vector<std::uint8_t> EncodeCursorImageRequest(std::uint64_t id);
 
     // Canaux créés par le client, dans l'ordre des identifiants SCTP 1 et 3.
     static const std::string& InputChannelLabel();
@@ -165,6 +169,34 @@ struct PointerMode
 // Messages from the server start with a 16-byte header, as on the client
 // message channel. False when `data` holds no pointer mode.
 bool ParsePointerMode(const std::uint8_t* data, std::size_t size, PointerMode& out);
+
+// The game's mouse pointer, which Luna does not draw in the picture: the
+// server sends its image (ServerMessage field 40, PointerCursors) and the
+// client shows it as the cursor while the mouse is free, as Luna's web client
+// does with a CSS cursor.
+struct CursorImage
+{
+    std::uint64_t id = 0;
+    int width = 0, height = 0;
+    int hotspot_x = 0, hotspot_y = 0;
+    // Width × height pixels, R G B A, not premultiplied.
+    std::vector<std::uint8_t> rgba;
+    // Every pixel transparent: the game shows no pointer there.
+    bool transparent = true;
+};
+struct PointerCursors
+{
+    // The pointer to show now; its image comes along the first time.
+    std::uint64_t current_id = 0;
+    std::optional<CursorImage> image;
+    // Images the client may forget (field 41), or all of them (field 42).
+    std::vector<std::uint64_t> forget;
+    bool forget_all = false;
+};
+// The image follows the message, padded to 8 bytes, its length in bytes 12–15
+// of the header, in A R G B order. False when `data` holds no pointer image,
+// pointer change or forgotten image.
+bool ParsePointerCursors(const std::uint8_t* data, std::size_t size, PointerCursors& out);
 
 // Conversion d'un axe Borealis [-1, 1] vers l'échelle XInput.
 std::int16_t AxisToXInput(float value);

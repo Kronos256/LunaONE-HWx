@@ -497,11 +497,11 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity
 {
     try
     {
-        // Per row: section title, sub-heading (or empty), title, selected
-        // index, label count, labels.
+        // Per row: section title, sub-heading (or empty), title, the line
+        // under it (or empty), selected index, label count, labels.
         const auto choices = AndroidChoices(lunanx::LoadPlaybackPreferences(), can_choose_decoder);
         std::size_t count = 0;
-        for (const auto& choice : choices) count += 5 + choice.labels.size();
+        for (const auto& choice : choices) count += 6 + choice.labels.size();
         const auto array = Strings(env, count);
         std::size_t i = 0;
         for (const auto& choice : choices)
@@ -509,6 +509,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity
             Set(env, array, i++, lunanx::Tr(lunanx::PlaybackSectionTitle(choice.section)));
             Set(env, array, i++, choice.group);
             Set(env, array, i++, choice.title);
+            Set(env, array, i++, choice.note);
             Set(env, array, i++, std::to_string(choice.selected));
             Set(env, array, i++, std::to_string(choice.labels.size()));
             for (const auto& label : choice.labels) Set(env, array, i++, label);
@@ -665,9 +666,56 @@ extern "C" JNIEXPORT jstring JNICALL Java_app_lunacore_android_MainActivity_nati
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeKey(JNIEnv* env, jclass, jstring key,
-                                                                                 jboolean down)
+                                                                                 jint location, jboolean down)
 {
-    lunaone::android::QueueKey(Utf8(env, key), down);
+    lunaone::android::QueueKey(Utf8(env, key), location, down);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeMouse(
+    JNIEnv*, jclass, jint kind, jint a, jint b, jfloat x_percent, jfloat y_percent)
+{
+    if (kind < 0 || kind > 2) return;
+    lunaone::android::QueueMouse(static_cast<lunaone::android::MouseKind>(kind), a, b, x_percent, y_percent);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_MainActivity_nativeMouseCaptured(JNIEnv*, jclass)
+{
+    return lunaone::android::MouseCaptured() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_app_lunacore_android_MainActivity_nativeCursorRevision(JNIEnv*, jclass)
+{
+    return static_cast<jlong>(lunaone::android::GameCursorRevision());
+}
+
+// { 0 } for the arrow, { 1 } for no pointer, or { 2, width, height,
+// hotspot x, hotspot y, then the pixels as Android colors (A R G B) }.
+extern "C" JNIEXPORT jintArray JNICALL Java_app_lunacore_android_MainActivity_nativeCursor(JNIEnv* env, jclass)
+{
+    const auto image = lunaone::android::GameCursor();
+    std::vector<jint> values;
+    if (!image) values = {0};
+    else if (image->transparent || image->rgba.size() != static_cast<std::size_t>(image->width) * image->height * 4)
+        values = {1};
+    else
+    {
+        values = {2, image->width, image->height, image->hotspot_x, image->hotspot_y};
+        values.reserve(values.size() + image->rgba.size() / 4);
+        for (std::size_t i = 0; i < image->rgba.size(); i += 4)
+        {
+            const auto* p = &image->rgba[i];
+            values.push_back(static_cast<jint>(static_cast<std::uint32_t>(p[3]) << 24 | static_cast<std::uint32_t>(p[0]) << 16 |
+                                               static_cast<std::uint32_t>(p[1]) << 8 | p[2]));
+        }
+    }
+    auto array = env->NewIntArray(static_cast<jsize>(values.size()));
+    if (array) env->SetIntArrayRegion(array, 0, static_cast<jsize>(values.size()), values.data());
+    return array;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeReleaseKeyboardMouse(JNIEnv*, jclass)
+{
+    lunaone::android::ReleaseKeyboardMouse();
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeInput(

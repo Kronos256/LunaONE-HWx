@@ -42,7 +42,7 @@ final class SettingsScreen extends FrameLayout {
         boolean signedIn();
     }
 
-    private record Choice(String section, String group, String title, int selected, String[] values) {}
+    private record Choice(String section, String group, String title, String note, int selected, String[] values) {}
     // kind: 0 choice with a list of values, 1 switch, 2 action, 3 note, 4 sub-heading.
     private record Entry(String title, String value, int kind, int choice, boolean on, Runnable action) {}
     private record Category(String title, String icon, ArrayList<Entry> rows) {}
@@ -96,11 +96,12 @@ final class SettingsScreen extends FrameLayout {
             String section = data[i++];
             String group = data[i++];
             String title = data[i++];
+            String note = data[i++];
             int selected = Integer.parseInt(data[i++]);
             int size = Integer.parseInt(data[i++]);
             String[] values = java.util.Arrays.copyOfRange(data, i, i + size);
             i += size;
-            choices.add(new Choice(section, group, title, selected, values));
+            choices.add(new Choice(section, group, title, note, selected, values));
         }
         return choices;
     }
@@ -132,6 +133,8 @@ final class SettingsScreen extends FrameLayout {
                  (choice.values()[0].equals(t("Désactivé")) && choice.values()[1].equals(t("Activé"))));
             rows.add(new Entry(choice.title(), choice.values()[choice.selected()],
                 binary ? 1 : 0, index, choice.selected() == 1, null));
+            // What the row does, on a line of its own under it.
+            if (!choice.note().isEmpty()) rows.add(note(choice.note()));
         }
         if (!result.isEmpty()) closeCategory(result, group, notes);
         if (source.signedIn()) {

@@ -23,6 +23,11 @@ constexpr std::uint32_t kButtonPressField = 50, kButtonReleaseField = 51;
 constexpr std::uint32_t kPointerMotionField = 35, kPointerAxisField = 60;
 constexpr std::uint32_t kPointerModeAckField = 36;
 constexpr std::uint32_t kServerPointerModeField = 35;
+constexpr std::uint32_t kServerPointerCursorsField = 40, kServerForgetCursorsField = 41, kServerForgetAllCursorsField = 42;
+constexpr std::uint32_t kCursorImageRequestField = 40;
+constexpr std::uint64_t kCursorArgb = 1;
+// Larger pointer images are refused (Windows allows 256 × 256).
+constexpr int kMaxCursorSide = 256;
 constexpr std::size_t kServerHeaderSize = 16;
 
 // Hardware classes and event types of the timing message (TempoInputLatency).
@@ -157,6 +162,156 @@ std::vector<std::uint8_t> LunaInputEncoder::EncodeMouseWheel(int axis, int value
 std::vector<std::uint8_t> LunaInputEncoder::EncodePointerModeAck()
 {
     return Wrap(kPointerModeAckField, ProtoWriter());
+}
+
+std::vector<std::uint8_t> LunaInputEncoder::EncodeCursorImageRequest(std::uint64_t id)
+{
+    // ids is a packed repeated uint64: one varint here.
+    std::vector<std::uint8_t> packed;
+    for (std::uint64_t value = id;; value >>= 7)
+    {
+        if (value < 0x80)
+        {
+            packed.push_back(static_cast<std::uint8_t>(value));
+            break;
+        }
+        packed.push_back(static_cast<std::uint8_t>((value & 0x7f) | 0x80));
+    }
+    ProtoWriter request;
+    request.Bytes(1, packed.data(), packed.size()).Varint(10, kCursorArgb);
+    return Wrap(kCursorImageRequestField, request);
+}
+
+namespace
+{
+std::uint32_t LittleEndian32(const std::uint8_t* data)
+{
+    return static_cast<std::uint32_t>(data[0]) | (static_cast<std::uint32_t>(data[1]) << 8) |
+           (static_cast<std::uint32_t>(data[2]) << 16) | (static_cast<std::uint32_t>(data[3]) << 24);
+}
+
+// Reads the varint fields of one message between pos and end; calls `value`
+// for each, `message` for each length-delimited field.
+template <typename Value, typename Inner>
+bool ReadFields(const std::uint8_t* data, std::size_t end, std::size_t pos, Value value, Inner message)
+{
+    while (pos < end)
+    {
+        std::uint64_t key = 0;
+        if (!ReadKey(data, end, pos, key))
+            return false;
+        const auto field = static_cast<std::uint32_t>(key >> 3);
+        if ((key & 7) == 0)
+        {
+            std::uint64_t number = 0;
+            if (!ReadKey(data, end, pos, number))
+                return false;
+            value(field, number);
+        }
+        else if ((key & 7) == 2)
+        {
+            std::uint64_t length = 0;
+            if (!ReadKey(data, end, pos, length) || length > end - pos)
+                return false;
+            if (!message(field, pos, pos + static_cast<std::size_t>(length)))
+                return false;
+            pos += static_cast<std::size_t>(length);
+        }
+        else if (!Skip(data, end, pos, key & 7))
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+bool ParsePointerCursors(const std::uint8_t* data, std::size_t size, PointerCursors& out)
+{
+    if (!data || size <= kServerHeaderSize)
+        return false;
+    const std::uint32_t length = LittleEndian32(data + 8);
+    const std::uint32_t trailing = LittleEndian32(data + 12);
+    if (length > size - kServerHeaderSize)
+        return false;
+    const std::size_t end = kServerHeaderSize + length;
+    out = PointerCursors {};
+    bool found = false;
+    std::optional<CursorImage> image;
+    const auto ignore = [](std::uint32_t, std::uint64_t) {};
+    const bool read = ReadFields(data, end, kServerHeaderSize, ignore, [&](std::uint32_t field, std::size_t from, std::size_t to) {
+        if (field == kServerForgetAllCursorsField)
+        {
+            found = true;
+            out.forget_all = true;
+            return true;
+        }
+        if (field == kServerForgetCursorsField)
+        {
+            found = true;
+            return ReadFields(data, to, from, [&](std::uint32_t inner, std::uint64_t id) {
+                if (inner == 1) out.forget.push_back(id);
+            }, [&](std::uint32_t inner, std::size_t at, std::size_t stop) {
+                // Packed ids.
+                while (inner == 1 && at < stop)
+                {
+                    std::uint64_t id = 0;
+                    if (!ReadKey(data, stop, at, id)) return false;
+                    out.forget.push_back(id);
+                }
+                return true;
+            });
+        }
+        if (field != kServerPointerCursorsField)
+            return true;
+        found = true;
+        return ReadFields(data, to, from, [&](std::uint32_t inner, std::uint64_t value) {
+            if (inner == 1) out.current_id = value;
+        }, [&](std::uint32_t inner, std::size_t at, std::size_t stop) {
+            // Only the first image counts, as in the web client.
+            if (inner != 10 || image) return true;
+            CursorImage cursor;
+            std::uint64_t format = kCursorArgb;
+            if (!ReadFields(data, stop, at, [&](std::uint32_t key, std::uint64_t value) {
+                    const int number = static_cast<int>(std::min<std::uint64_t>(value, 1u << 20));
+                    if (key == 1) cursor.id = value;
+                    else if (key == 10) cursor.width = number;
+                    else if (key == 11) cursor.height = number;
+                    else if (key == 20) cursor.hotspot_x = number;
+                    else if (key == 21) cursor.hotspot_y = number;
+                    else if (key == 30) format = value;
+                }, [](std::uint32_t, std::size_t, std::size_t) { return true; }))
+                return false;
+            if (format == kCursorArgb) image = std::move(cursor);
+            return true;
+        });
+    });
+    if (!read || !found)
+        return false;
+    // The pixels, after the message padded to 8 bytes.
+    if (image && trailing > 0 && image->width > 0 && image->height > 0 && image->width <= kMaxCursorSide &&
+        image->height <= kMaxCursorSide)
+    {
+        const std::size_t offset = end + (8 - length % 8) % 8;
+        const std::size_t bytes = static_cast<std::size_t>(image->width) * image->height * 4;
+        if (trailing >= bytes && offset <= size && size - offset >= bytes)
+        {
+            image->rgba.resize(bytes);
+            for (std::size_t i = 0; i < bytes; i += 4)
+            {
+                // A R G B → R G B A.
+                image->rgba[i] = data[offset + i + 1];
+                image->rgba[i + 1] = data[offset + i + 2];
+                image->rgba[i + 2] = data[offset + i + 3];
+                image->rgba[i + 3] = data[offset + i];
+                if (data[offset + i]) image->transparent = false;
+            }
+            image->hotspot_x = std::clamp(image->hotspot_x, 0, image->width - 1);
+            image->hotspot_y = std::clamp(image->hotspot_y, 0, image->height - 1);
+            if (!image->id) image->id = out.current_id;
+            if (!out.current_id) out.current_id = image->id;
+            out.image = std::move(image);
+        }
+    }
+    return true;
 }
 
 bool ParsePointerMode(const std::uint8_t* data, std::size_t size, PointerMode& out)

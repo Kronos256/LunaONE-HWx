@@ -19,6 +19,7 @@
 #include <mach/mach.h>
 
 #include <cmath>
+#include <cstring>
 #include <memory>
 
 #include <algorithm>
@@ -100,7 +101,42 @@ struct PointerState
         if (capture) [NSCursor hide];
         else [NSCursor unhide];
     }
+
+    // The cursor over the picture while the mouse is free: none while a
+    // controller is in hand, else the game's own pointer as Luna sends it
+    // (the Mac's arrow until it does, or with the keyboard as a controller).
+    NSCursor* shown = nil;
+    NSCursor* game = nil;
+    std::uint64_t game_revision = 0;
+
+    void Show(NSCursor* cursor, bool inside)
+    {
+        if (cursor == shown) return;
+        shown = cursor;
+        if (inside && !captured) [cursor set];
+    }
 };
+
+NSCursor* InvisibleCursor()
+{
+    static NSCursor* cursor = [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithSize:NSMakeSize(16, 16)]
+                                                      hotSpot:NSZeroPoint];
+    return cursor;
+}
+
+// Luna's pointer image (R G B A, not premultiplied) as a cursor, one point a pixel.
+NSCursor* CursorFromImage(const lunanx::input::CursorImage& image)
+{
+    NSBitmapImageRep* pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+        pixelsWide:image.width pixelsHigh:image.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+        bytesPerRow:image.width * 4 bitsPerPixel:32];
+    if (!pixels || image.rgba.size() < static_cast<std::size_t>(image.width) * image.height * 4) return nil;
+    std::memcpy(pixels.bitmapData, image.rgba.data(), static_cast<std::size_t>(image.width) * image.height * 4);
+    NSImage* picture = [[NSImage alloc] initWithSize:NSMakeSize(image.width, image.height)];
+    [picture addRepresentation:pixels];
+    return [[NSCursor alloc] initWithImage:picture hotSpot:NSMakePoint(image.hotspot_x, image.hotspot_y)];
+}
 
 // Whole pixels of movement, carrying the fractions of high-resolution mice.
 int TakePixels(double& rest, double delta)
@@ -435,6 +471,18 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                 const bool relative = active_session->PointerRelative();
                 if (!relative) pointer->freed = false;
                 pointer->Capture(focused && relative && !pointer->freed && !launching->load() && metrics.displayed > 0);
+                if (const auto revision = active_session->CursorRevision(); revision != pointer->game_revision)
+                {
+                    pointer->game_revision = revision;
+                    const auto image = active_session->GameCursor();
+                    pointer->game = image ? CursorFromImage(*image) : nil;
+                }
+                if (!launching->load() && metrics.displayed > 0)
+                {
+                    const NSPoint mouse = [window.contentView convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+                    pointer->Show(controller ? InvisibleCursor() : pointer->game ?: NSCursor.arrowCursor,
+                                  focused && NSPointInRect(mouse, window.contentView.bounds));
+                }
                 gamepad_feed->Follow(controller);
                 // A hosted layer does not follow the screen's scale: keep the
                 // picture at the display's pixel density after a screen change.
@@ -583,6 +631,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             default:
                 active_session->SendMouseMotion(TakePixels(pointer->rest_x, event.deltaX),
                                                 TakePixels(pointer->rest_y, event.deltaY), x_percent, y_percent);
+                // AppKit may put its arrow back: the chosen cursor again.
+                if (!pointer->captured && pointer->shown) [pointer->shown set];
                 return event;
             }
         }];
@@ -600,6 +650,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         GCController.shouldMonitorBackgroundEvents = monitored_background_events;
         [NSEvent removeMonitor:keys];
         pointer->Capture(false);
+        [NSCursor.arrowCursor set];
         [timer invalidate];
         *alive = false;
         [window orderOut:nil];

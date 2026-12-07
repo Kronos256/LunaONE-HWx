@@ -107,6 +107,13 @@ int main()
     assert(loaded.deblocking && loaded.low_delay);
     loaded.deblocking = loaded.low_delay = false;
     assert(SavePlaybackPreferences(loaded));
+    // The keyboard mode: Automatic by default, each choice kept.
+    assert(loaded.keyboard_mode == KeyboardMode::Automatic);
+    for (const auto mode : {KeyboardMode::Controller, KeyboardMode::KeyboardMouse, KeyboardMode::Automatic})
+    {
+        loaded.keyboard_mode = mode;
+        assert(SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_mode == mode);
+    }
     loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.

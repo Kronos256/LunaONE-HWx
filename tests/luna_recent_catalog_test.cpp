@@ -3,6 +3,7 @@
 #include "luna/luna_client.hpp"
 #include "luna/recent_games.hpp"
 #include "core/i18n.hpp"
+#include "core/playback_preferences.hpp"
 
 #include <jansson.h>
 #include <algorithm>
@@ -161,7 +162,7 @@ HttpResponse HttpClient::Post(const std::string& url, const std::string&,
             (service && std::string_view(service) == "test-play-action"))
         {
             json_decref(request);
-            return {200, R"({"actions":[{"target":"GAME_SESSION_ASYNC","payload":{"asin":"B000000105","gameId":"launch-test","playToken":"launch-test-token"}}]})", {}};
+            return {200, R"({"actions":[{"target":"GAME_SESSION_ASYNC","payload":{"asin":"B000000105","gameId":"launch-test","playToken":"launch-test-token","supportedInputTypes":["CONTROLLER","MOUSE_AND_KEYBOARD"]}}]})", {}};
         }
         if (type == "multistate_search_results")
         {
@@ -250,6 +251,9 @@ int main()
             lookup.play_token = "missing-game-id";
             auto resolved = client.FetchGameDetail(lookup);
             assert(resolved.game_id == "launch-test" && resolved.play_token == "launch-test-token");
+            // What the game accepts, read with the launch command as Luna's web client does.
+            assert((resolved.input_types == std::vector<std::string> {"CONTROLLER", "MOUSE_AND_KEYBOARD"}));
+            assert(!KeyboardAsController(KeyboardMode::Automatic, resolved.input_types));
             lookup.page_uri.clear();
             lookup.detail_service_token.clear();
             lookup.play_service_token = "test-play-action";

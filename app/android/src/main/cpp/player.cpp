@@ -41,7 +41,21 @@ std::mutex input_mutex;
 std::condition_variable input_changed;
 lunanx::input::GamepadState gamepad;
 // Keyboard keys waiting for the game, under input_mutex.
-std::vector<std::pair<std::string, bool>> pending_keys;
+struct PendingKey
+{
+    std::string key;
+    lunanx::input::KeyLocation location;
+    bool down;
+};
+std::vector<PendingKey> pending_keys;
+// Mouse movements, buttons and wheel waiting for the game, under input_mutex.
+struct PendingMouse
+{
+    MouseKind kind;
+    int a, b;
+    double x, y;
+};
+std::vector<PendingMouse> pending_mouse;
 // The game being played, for its on-screen keyboard, under session_mutex.
 std::mutex session_mutex;
 lunanx::LunaStreamSession* active_session = nullptr;
@@ -431,14 +445,67 @@ class Audio
 };
 }
 
-void QueueKey(std::string key, bool down)
+void QueueKey(std::string key, int location, bool down)
 {
     {
         std::lock_guard lock(input_mutex);
         if (pending_keys.size() < 256)
-            pending_keys.emplace_back(std::move(key), down);
+            pending_keys.push_back({std::move(key),
+                                    location >= 1 && location <= 3 ? static_cast<lunanx::input::KeyLocation>(location)
+                                                                   : lunanx::input::KeyLocation::Standard,
+                                    down});
     }
     input_changed.notify_one();
+}
+
+void QueueMouse(MouseKind kind, int a, int b, double x_percent, double y_percent)
+{
+    {
+        std::lock_guard lock(input_mutex);
+        // Movements add up in the session; a long burst keeps only its sum.
+        if (kind == MouseKind::Motion && !pending_mouse.empty() && pending_mouse.back().kind == MouseKind::Motion)
+        {
+            auto& last = pending_mouse.back();
+            last.a += a;
+            last.b += b;
+            last.x = x_percent;
+            last.y = y_percent;
+        }
+        else if (pending_mouse.size() < 256)
+        {
+            pending_mouse.push_back({kind, a, b, x_percent, y_percent});
+        }
+    }
+    input_changed.notify_one();
+}
+
+bool MouseCaptured()
+{
+    std::lock_guard lock(session_mutex);
+    return active_session && active_session->PointerRelative();
+}
+
+std::uint64_t GameCursorRevision()
+{
+    std::lock_guard lock(session_mutex);
+    return active_session ? active_session->CursorRevision() : 0;
+}
+
+std::shared_ptr<const lunanx::input::CursorImage> GameCursor()
+{
+    std::lock_guard lock(session_mutex);
+    return active_session ? active_session->GameCursor() : nullptr;
+}
+
+void ReleaseKeyboardMouse()
+{
+    {
+        std::lock_guard lock(input_mutex);
+        pending_keys.clear();
+        pending_mouse.clear();
+    }
+    std::lock_guard lock(session_mutex);
+    if (active_session) active_session->ReleaseKeyboardMouse();
 }
 
 std::optional<lunanx::ui::GameKeyboardView> GameKeyboard(lunanx::input::ControllerFamily family)
@@ -532,19 +599,29 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                     throw std::runtime_error("Le flux vidéo est reçu, mais MediaCodec n’a affiché aucune image.");
             }
             lunanx::input::GamepadState sent_input;
-            std::vector<std::pair<std::string, bool>> keys;
+            std::vector<PendingKey> keys;
+            std::vector<PendingMouse> mouse;
             {
                 std::lock_guard lock(input_mutex);
                 sent_input = gamepad;
                 keys.swap(pending_keys);
+                mouse.swap(pending_mouse);
             }
             if (lunanx::input::ExitStreamChord(sent_input)) break;
             session.SetGamepad(overlay.Update(sent_input));
             // The keyboard: a controller of its own, or keys; Space + Escape leaves.
             bool leave = false;
-            for (const auto& [key, down] : keys)
-                leave = session.SendKey(key, lunanx::input::KeyLocation::Standard, down) || leave;
+            for (const auto& [key, location, down] : keys)
+                leave = session.SendKey(key, location, down) || leave;
             if (leave) break;
+            // The mouse: the controller's right stick after a click, or a
+            // mouse, as the game accepts.
+            for (const auto& event : mouse)
+            {
+                if (event.kind == MouseKind::Motion) session.SendMouseMotion(event.a, event.b, event.x, event.y);
+                else if (event.kind == MouseKind::Button) session.SendMouseButton(event.a, event.b != 0);
+                else session.SendMouseWheel(event.a, event.b);
+            }
             const auto now = Clock::now();
             if (overlay_shown != overlay.Visible() || now >= next_metrics)
             {
@@ -557,7 +634,9 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                 next_metrics = now + 1s;
             }
             std::unique_lock lock(input_mutex);
-            input_changed.wait_for(lock, 6ms, [&] { return gamepad != sent_input || !pending_keys.empty(); });
+            input_changed.wait_for(lock, 6ms, [&] {
+                return gamepad != sent_input || !pending_keys.empty() || !pending_mouse.empty();
+            });
         }
         failure = session.Error();
     }

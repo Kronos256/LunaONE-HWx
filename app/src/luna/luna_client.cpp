@@ -409,6 +409,16 @@ void ParseGameDetail(json_t* page, Game& game)
                 game.title = Str(payload, "title");
             if (game.image_portrait.empty())
                 game.image_portrait = Str(payload, "productIcon");
+            // Les commandes du jeu, comme le client web les lit au lancement.
+            if (json_t* inputs = json_object_get(payload, "supportedInputTypes"); json_is_array(inputs))
+            {
+                game.input_types.clear();
+                size_t input_index = 0;
+                json_t* input = nullptr;
+                json_array_foreach(inputs, input_index, input)
+                    if (json_is_string(input))
+                        game.input_types.emplace_back(json_string_value(input));
+            }
         }
     });
 }

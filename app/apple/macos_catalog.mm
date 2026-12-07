@@ -2031,6 +2031,8 @@ struct SettingsCategory
             entry.kind = binary ? 1 : 0;
             entry.on = choice.selected == 1;
             category.rows.push_back(entry);
+            // What the row does, on a line of its own under it.
+            if (!choice.note.empty()) category.rows.push_back(line(Text(choice.note), 3));
         }
         closeGroup();
         return category;

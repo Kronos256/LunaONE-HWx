@@ -24,6 +24,12 @@ inline constexpr auto TouchButtonOpacities = input::kTouchButtonOpacities;
 inline constexpr std::array TextSizes{80, 90, 100, 110, 120, 130};
 
 enum class PlaybackDecoder { Automatic, Hardware, Software };
+// How the keyboard and the mouse play in a game. Automatic: as a keyboard and
+// a mouse in the games Luna lists for them, as a controller in the others.
+enum class KeyboardMode { Automatic = 0, Controller = 1, KeyboardMouse = 2 };
+// Whether the keyboard and the mouse act as a controller in a game that
+// accepts the inputs Luna lists (supportedInputTypes); unknown: a controller.
+bool KeyboardAsController(KeyboardMode mode, const std::vector<std::string>& input_types);
 // Spatial picture filter of LunaNX and NxNow: smooths low-contrast compression
 // blocks and restores bounded edge detail. Standard and Strong use their
 // Adaptive and Clarity strengths.
@@ -69,9 +75,10 @@ struct PlaybackPreferences
     // The D-pad moves the left stick: for handhelds without sticks.
     bool dpad_as_stick = false;
     // In a game, the keyboard acts as a controller (arrows and ZQSD move,
-    // Space is A…), beside a connected controller, which keeps priority.
-    // Off: every key goes to the game as a key, for keyboard-and-mouse games.
-    bool keyboard_as_controller = true;
+    // Space is A…), beside a connected controller, which keeps priority; or
+    // every key and the mouse go to the game as they are, for the games made
+    // for them; or, by default, whichever the game accepts.
+    KeyboardMode keyboard_mode = KeyboardMode::Automatic;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
     // The « ABC » button of the on-screen controller, which opens that

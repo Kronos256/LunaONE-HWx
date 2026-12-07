@@ -84,7 +84,12 @@ public final class MainActivity extends Activity {
     private static native void nativeSignOut();
     private static native void nativePlay(int index, Surface surface, Job job, boolean canChooseDecoder);
     private static native void nativeInput(int buttons, int left, int right, int lx, int ly, int rx, int ry);
-    private static native void nativeKey(String key, boolean down);
+    private static native void nativeKey(String key, int location, boolean down);
+    private static native void nativeMouse(int kind, int a, int b, float xPercent, float yPercent);
+    private static native boolean nativeMouseCaptured();
+    private static native long nativeCursorRevision();
+    private static native int[] nativeCursor();
+    private static native void nativeReleaseKeyboardMouse();
 
     private static native String nativeText(String key);
     private static native byte[] nativeQr(String url);
@@ -223,6 +228,81 @@ public final class MainActivity extends Activity {
     // The on-screen controller of phones and tablets, if the settings allow it,
     // and whether it should show when no controller is in hand.
     private TouchGamepadView touchPad;
+    // A mouse during the game: the player view (it captures the mouse when the
+    // game asks), the picture (the pointer's place is sent in percent of it),
+    // the buttons held and the pointer's last place.
+    private FrameLayout playerView;
+    private SurfaceView gamePicture;
+    private GameKeyboardView gameKeyboard;
+    private int mouseButtons;
+    private float mouseX = Float.NaN, mouseY = Float.NaN, mousePercentX = 50, mousePercentY = 50;
+    private float mouseRestX, mouseRestY;
+    private boolean mouseSeen;
+    // Every 100 ms of a game: captures the mouse while the game wants its
+    // movements only (a shooter's camera, or the mouse as the right stick
+    // after a click), frees it otherwise.
+    private final Runnable pointerCheck = new Runnable() {
+        @Override public void run() {
+            FrameLayout view = playerView;
+            if (view == null || screen != Screen.PLAYER) return;
+            boolean wanted = false;
+            try { wanted = mouseSeen && hasWindowFocus() && mouseInGame() && nativeMouseCaptured(); }
+            catch (RuntimeException unavailable) { }
+            if (wanted != view.hasPointerCapture()) {
+                if (wanted) {
+                    if (!view.hasFocus()) view.requestFocus();
+                    view.requestPointerCapture();
+                } else {
+                    view.releasePointerCapture();
+                }
+            }
+            try { updatePointerIcon(view); }
+            catch (RuntimeException unavailable) { }
+            view.postDelayed(this, 100);
+        }
+    };
+    // The game's pointer, as Luna sends it: the revision read, its icon (null
+    // for the arrow, until the game sends one) and what the player shows:
+    // 0 the arrow, 1 no pointer, 2 the game's.
+    private long cursorRevision = -1;
+    private android.view.PointerIcon gameCursor;
+    private boolean gameCursorSent;
+    private int cursorShown = -1;
+
+    // No pointer while a controller is in hand or the on-screen controller
+    // shows; the mouse works either way.
+    private void updatePointerIcon(FrameLayout view) {
+        boolean changed = false;
+        long revision = nativeCursorRevision();
+        if (revision != cursorRevision) {
+            cursorRevision = revision;
+            changed = true;
+            int[] cursor = nativeCursor();
+            gameCursorSent = cursor != null && cursor.length > 0 && cursor[0] != 0;
+            gameCursor = null;
+            if (cursor != null && cursor.length >= 5 && cursor[0] == 2) {
+                int width = cursor[1], height = cursor[2];
+                if (width > 0 && height > 0 && cursor.length == 5 + width * height) {
+                    Bitmap bitmap = Bitmap.createBitmap(java.util.Arrays.copyOfRange(cursor, 5, cursor.length), width,
+                        height, Bitmap.Config.ARGB_8888);
+                    // The size Luna's web client gives it: one pixel of the
+                    // image per density-independent pixel.
+                    float scale = Math.max(1f, getResources().getDisplayMetrics().density);
+                    if (scale > 1f) bitmap = Bitmap.createScaledBitmap(bitmap, Math.round(width * scale),
+                        Math.round(height * scale), false);
+                    gameCursor = android.view.PointerIcon.create(bitmap, cursor[3] * scale, cursor[4] * scale);
+                }
+            }
+        }
+        boolean playing = loadingScreen == null || loadingScreen.getVisibility() == View.GONE;
+        boolean hidden = controllerConnected() ||
+            (touchPad != null && touchPad.getVisibility() == View.VISIBLE && touchPad.controlsVisible());
+        int shown = !playing ? 0 : hidden ? 1 : !gameCursorSent ? 0 : gameCursor != null ? 2 : 1;
+        if (!changed && shown == cursorShown) return;
+        cursorShown = shown;
+        view.setPointerIcon(shown == 2 ? gameCursor : shown == 1 ?
+            android.view.PointerIcon.getSystemIcon(this, android.view.PointerIcon.TYPE_NULL) : null);
+    }
     private boolean touchWanted;
     // « Annuler le lancement du jeu » and its Oui / Non confirmation.
     private Button launchCancel;
@@ -303,6 +383,14 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focused);
         // A dialog or the keyboard may have brought them back.
         if (focused) hideSystemBars();
+        // Another window in front: no key or button stays held in the game,
+        // and the mouse is freed.
+        if (!focused && screen == Screen.PLAYER) {
+            mouseButtons = 0;
+            mouseX = mouseY = Float.NaN;
+            try { nativeReleaseKeyboardMouse(); }
+            catch (RuntimeException unavailable) { }
+        }
     }
 
     @Override protected void onPause() {
@@ -1251,7 +1339,8 @@ public final class MainActivity extends Activity {
             player.addView(touchPad, new FrameLayout.LayoutParams(-1, -1));
         }
         // The on-screen keyboard (L1 + L2 + R1 + R2) over everything else.
-        player.addView(new GameKeyboardView(this, () -> controllerVendor), new FrameLayout.LayoutParams(-1, -1));
+        gameKeyboard = new GameKeyboardView(this, () -> controllerVendor);
+        player.addView(gameKeyboard, new FrameLayout.LayoutParams(-1, -1));
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 if (active != job || job.cancelled || surfaceStarted) return;
@@ -1276,6 +1365,19 @@ public final class MainActivity extends Activity {
         setContentView(player);
         player.setFocusableInTouchMode(true);
         player.requestFocus();
+        // A mouse: its movements, buttons and wheel go to the game, captured
+        // when the game asks for movements only.
+        playerView = player;
+        gamePicture = picture;
+        mouseButtons = 0;
+        mouseX = mouseY = Float.NaN;
+        mouseRestX = mouseRestY = 0;
+        player.setOnCapturedPointerListener((view, event) -> capturedMouse(event));
+        cursorRevision = -1;
+        cursorShown = -1;
+        gameCursor = null;
+        gameCursorSent = false;
+        player.postDelayed(pointerCheck, 100);
         // Android batches stick movements until the next display refresh.
         // Deliver them as they arrive while the focused player is shown.
         if (Build.VERSION.SDK_INT >= 30)
@@ -1328,6 +1430,14 @@ public final class MainActivity extends Activity {
             touchPad = null;
         }
         nativeInput(0, 0, 0, 0, 0, 0, 0);
+        if (playerView != null) {
+            playerView.removeCallbacks(pointerCheck);
+            if (playerView.hasPointerCapture()) playerView.releasePointerCapture();
+        }
+        playerView = null;
+        gamePicture = null;
+        gameKeyboard = null;
+        mouseButtons = 0;
         getSystemService(android.hardware.input.InputManager.class).unregisterInputDeviceListener(controllers);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setPreferMinimalPostProcessing(false);
@@ -1392,6 +1502,10 @@ public final class MainActivity extends Activity {
                 return true;
             }
         }
+        // The mouse's back button, or a right click Android turned into Back:
+        // in the game it is the mouse's, never « leave the game ».
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && mouseInGame() &&
+            (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) return true;
         // A keyboard during a game: its keys go to the session, which makes
         // it a controller (arrows, ZQSD, Space…) or sends them as keys.
         if (screen == Screen.PLAYER && isAlphabeticKeyboard(event) &&
@@ -1399,7 +1513,7 @@ public final class MainActivity extends Activity {
             String name = keyName(event);
             if (name != null && event.getRepeatCount() == 0 &&
                 (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP)) {
-                try { nativeKey(name, event.getAction() == KeyEvent.ACTION_DOWN); }
+                try { nativeKey(name, keyLocation(event), event.getAction() == KeyEvent.ACTION_DOWN); }
                 catch (RuntimeException unavailable) { }
             }
             if (name != null) return true;
@@ -1476,7 +1590,11 @@ public final class MainActivity extends Activity {
     // and E places and the number row go by place, as on a US keyboard, as
     // games expect; X and Y by their label.
     private static String keyName(KeyEvent event) {
-        switch (event.getKeyCode()) {
+        int code = event.getKeyCode();
+        if (code >= KeyEvent.KEYCODE_F1 && code <= KeyEvent.KEYCODE_F12) return "F" + (code - KeyEvent.KEYCODE_F1 + 1);
+        if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9)
+            return String.valueOf(code - KeyEvent.KEYCODE_NUMPAD_0);
+        switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP: return "ArrowUp";
             case KeyEvent.KEYCODE_DPAD_DOWN: return "ArrowDown";
             case KeyEvent.KEYCODE_DPAD_LEFT: return "ArrowLeft";
@@ -1486,6 +1604,24 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_ESCAPE: return "Escape";
             case KeyEvent.KEYCODE_DEL: return "Backspace";
             case KeyEvent.KEYCODE_TAB: return "Tab";
+            // What a PC game also uses: modifiers, editing and paging keys.
+            case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_SHIFT_RIGHT: return "Shift";
+            case KeyEvent.KEYCODE_CTRL_LEFT: case KeyEvent.KEYCODE_CTRL_RIGHT: return "Control";
+            case KeyEvent.KEYCODE_ALT_LEFT: case KeyEvent.KEYCODE_ALT_RIGHT: return "Alt";
+            case KeyEvent.KEYCODE_META_LEFT: case KeyEvent.KEYCODE_META_RIGHT: return "Meta";
+            case KeyEvent.KEYCODE_CAPS_LOCK: return "CapsLock";
+            case KeyEvent.KEYCODE_FORWARD_DEL: return "Delete";
+            case KeyEvent.KEYCODE_INSERT: return "Insert";
+            case KeyEvent.KEYCODE_MOVE_HOME: return "Home";
+            case KeyEvent.KEYCODE_MOVE_END: return "End";
+            case KeyEvent.KEYCODE_PAGE_UP: return "PageUp";
+            case KeyEvent.KEYCODE_PAGE_DOWN: return "PageDown";
+            case KeyEvent.KEYCODE_NUMPAD_DOT: return ".";
+            case KeyEvent.KEYCODE_NUMPAD_ADD: return "+";
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: return "-";
+            case KeyEvent.KEYCODE_NUMPAD_MULTIPLY: return "*";
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: return "/";
+            case KeyEvent.KEYCODE_NUMPAD_EQUALS: return "=";
             default: break;
         }
         switch (event.getScanCode()) {
@@ -1506,6 +1642,124 @@ public final class MainActivity extends Activity {
         return null;
     }
 
+    // Where the key sits, as KeyboardEvent.location: left or right of a pair
+    // of modifiers, or on the keypad.
+    private static int keyLocation(KeyEvent event) {
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_CTRL_LEFT:
+            case KeyEvent.KEYCODE_ALT_LEFT: case KeyEvent.KEYCODE_META_LEFT: return 1;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT: case KeyEvent.KEYCODE_CTRL_RIGHT:
+            case KeyEvent.KEYCODE_ALT_RIGHT: case KeyEvent.KEYCODE_META_RIGHT: return 2;
+            case KeyEvent.KEYCODE_NUMPAD_ENTER: case KeyEvent.KEYCODE_NUMPAD_DOT: case KeyEvent.KEYCODE_NUMPAD_ADD:
+            case KeyEvent.KEYCODE_NUMPAD_SUBTRACT: case KeyEvent.KEYCODE_NUMPAD_MULTIPLY:
+            case KeyEvent.KEYCODE_NUMPAD_DIVIDE: case KeyEvent.KEYCODE_NUMPAD_EQUALS: return 3;
+            default:
+                int code = event.getKeyCode();
+                return code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9 ? 3 : 0;
+        }
+    }
+
+    // The game is on screen and takes the mouse: not while it loads, and not
+    // while the on-screen keyboard is open, which a click then types on.
+    private boolean mouseInGame() {
+        return screen == Screen.PLAYER && active != null && playerView != null &&
+               (loadingScreen == null || loadingScreen.getVisibility() != View.VISIBLE) &&
+               (gameKeyboard == null || !gameKeyboard.keyboardShown());
+    }
+
+    private static boolean fromMouse(MotionEvent event) {
+        return (event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE;
+    }
+
+    // Android's mouse buttons as the web client numbers them: 1 left,
+    // 2 middle, 3 right, 4 back, 5 forward.
+    private static final int[][] MOUSE_BUTTONS = {
+        {MotionEvent.BUTTON_PRIMARY, 1}, {MotionEvent.BUTTON_TERTIARY, 2}, {MotionEvent.BUTTON_SECONDARY, 3},
+        {MotionEvent.BUTTON_BACK, 4}, {MotionEvent.BUTTON_FORWARD, 5},
+    };
+
+    private void sendMouseButtons(int state) {
+        int changed = state ^ mouseButtons;
+        mouseButtons = state;
+        if (changed == 0) return;
+        for (int[] button : MOUSE_BUTTONS)
+            if ((changed & button[0]) != 0) nativeMouse(1, button[1], (state & button[0]) != 0 ? 1 : 0, 0, 0);
+    }
+
+    private void sendMouseWheel(MotionEvent event) {
+        // Android counts up away from the user; the game 120 a notch, down positive.
+        int dx = Math.round(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120);
+        int dy = Math.round(-event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120);
+        if (dx != 0 || dy != 0) nativeMouse(2, dx, dy, 0, 0);
+    }
+
+    // A mouse over the game, with its pointer: the place in percent of the
+    // picture and the movement since the last event.
+    private boolean gameMouse(MotionEvent event) {
+        if (!fromMouse(event) || !mouseInGame()) return false;
+        mouseSeen = true;
+        try {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_SCROLL) {
+                sendMouseWheel(event);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_HOVER_EXIT) {
+                mouseX = mouseY = Float.NaN;
+                return true;
+            }
+            float x = event.getX(), y = event.getY();
+            if (gamePicture != null && gamePicture.getWidth() > 0 && gamePicture.getHeight() > 0) {
+                int[] place = new int[2];
+                gamePicture.getLocationInWindow(place);
+                mousePercentX = Math.max(0, Math.min(100, (x - place[0]) * 100f / gamePicture.getWidth()));
+                mousePercentY = Math.max(0, Math.min(100, (y - place[1]) * 100f / gamePicture.getHeight()));
+            }
+            int dx = Float.isNaN(mouseX) ? 0 : Math.round(x - mouseX);
+            int dy = Float.isNaN(mouseY) ? 0 : Math.round(y - mouseY);
+            mouseX = x;
+            mouseY = y;
+            if (dx != 0 || dy != 0 || action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_DOWN)
+                nativeMouse(0, dx, dy, mousePercentX, mousePercentY);
+            sendMouseButtons(action == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState());
+        } catch (RuntimeException unavailable) { }
+        return true;
+    }
+
+    // A captured mouse: movements only, no pointer. Several moves may come
+    // in one event; their fractions of a pixel add up.
+    private boolean capturedMouse(MotionEvent event) {
+        if (!mouseInGame()) return false;
+        if ((event.getSource() & InputDevice.SOURCE_MOUSE_RELATIVE) != InputDevice.SOURCE_MOUSE_RELATIVE) return true;
+        mouseSeen = true;
+        try {
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+                sendMouseWheel(event);
+                return true;
+            }
+            float moveX = event.getX(), moveY = event.getY();
+            for (int i = 0; i < event.getHistorySize(); ++i) {
+                moveX += event.getHistoricalX(i);
+                moveY += event.getHistoricalY(i);
+            }
+            mouseRestX += moveX;
+            mouseRestY += moveY;
+            int dx = (int) mouseRestX, dy = (int) mouseRestY;
+            mouseRestX -= dx;
+            mouseRestY -= dy;
+            if (dx != 0 || dy != 0) nativeMouse(0, dx, dy, mousePercentX, mousePercentY);
+            sendMouseButtons(event.getButtonState());
+        } catch (RuntimeException unavailable) { }
+        return true;
+    }
+
+    // A mouse's clicks over the game go to it, never to the on-screen
+    // controller nor, for the right button, to Android's Back.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (gameMouse(event)) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
     private static boolean isGamepad(KeyEvent event) {
         InputDevice device = event.getDevice();
         int sources = device == null ? event.getSource() : device.getSources();
@@ -1514,6 +1768,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        // A mouse's movements, buttons and wheel over the game.
+        if (gameMouse(event)) return true;
         if (screen == Screen.PLAYER && loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE &&
             event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {

@@ -36,6 +36,10 @@ struct Game
     std::string offer_tag;
     std::string offer_icon;
     bool premium_only = false;
+    // Ce que le jeu accepte, d'après Luna (supportedInputTypes de la commande
+    // de lancement) : CONTROLLER, MOUSE_AND_KEYBOARD, NATIVE_TOUCH… Vide quand
+    // Luna ne l'a pas indiqué.
+    std::vector<std::string> input_types;
 };
 
 // Abonnement Luna du compte, lu dans le menu du joueur (customerPlanStatus).

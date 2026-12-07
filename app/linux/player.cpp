@@ -522,6 +522,12 @@ struct Presentation
     std::atomic<bool> pad_connected{false};
     // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2).
     std::uint64_t keyboard_revision = 0;
+    // The game's pointer (null when it hides it), the revision and scale it
+    // was made for, and what the picture shows: 0 the arrow, 1 nothing, 2 it.
+    std::shared_ptr<GdkCursor> game_cursor;
+    bool have_game_cursor = false;
+    std::uint64_t cursor_revision = 0;
+    int cursor_scale = 0, cursor_kind = -1;
 
     // Keyboard and mouse go to the game once it shows, as on Luna's web client.
     bool Playing() const { return !launching.load() && frame != nullptr; }
@@ -584,6 +590,63 @@ void Capture(Presentation& player, bool capture)
     if (!grabbed) return;
     player.captured = true;
     Recenter(player);
+}
+
+// The game's pointer at the size Luna's web client gives it: one pixel of the
+// image per logical pixel of the screen.
+GdkCursor* MakeCursor(GdkDisplay* display, const lunanx::input::CursorImage& image, int scale)
+{
+    auto pixbuf = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, image.width, image.height);
+    if (!pixbuf) return nullptr;
+    const int stride = gdk_pixbuf_get_rowstride(pixbuf);
+    auto* pixels = gdk_pixbuf_get_pixels(pixbuf);
+    const std::size_t row = static_cast<std::size_t>(image.width) * 4;
+    for (int y = 0; y < image.height; ++y)
+        std::memcpy(pixels + static_cast<std::size_t>(y) * stride, image.rgba.data() + y * row, row);
+    GdkCursor* cursor = nullptr;
+    if (scale > 1)
+        if (auto large = gdk_pixbuf_scale_simple(pixbuf, image.width * scale, image.height * scale, GDK_INTERP_NEAREST))
+        {
+            auto surface = gdk_cairo_surface_create_from_pixbuf(large, scale, nullptr);
+            cursor = gdk_cursor_new_from_surface(display, surface, image.hotspot_x, image.hotspot_y);
+            cairo_surface_destroy(surface);
+            g_object_unref(large);
+        }
+    if (!cursor) cursor = gdk_cursor_new_from_pixbuf(display, pixbuf, image.hotspot_x, image.hotspot_y);
+    g_object_unref(pixbuf);
+    return cursor;
+}
+
+// The pointer over the game: none while a controller is in hand or the
+// on-screen controller shows (a captured mouse is hidden by its grab);
+// otherwise the game's own, as Luna sends it (none when the game hides it),
+// or the arrow until it comes. The mouse works either way.
+void UpdateCursor(Presentation& player)
+{
+    auto window = player.video ? gtk_widget_get_window(player.video) : nullptr;
+    if (!window || !player.Playing()) return;
+    auto display = gdk_window_get_display(window);
+    const int scale = gdk_window_get_scale_factor(window);
+    const auto revision = player.session.CursorRevision();
+    bool changed = false;
+    if (revision != player.cursor_revision || scale != player.cursor_scale)
+    {
+        player.cursor_revision = revision;
+        player.cursor_scale = scale;
+        const auto image = player.session.GameCursor();
+        player.have_game_cursor = image != nullptr;
+        player.game_cursor.reset();
+        if (image && !image->transparent)
+            if (auto cursor = MakeCursor(display, *image, scale)) player.game_cursor.reset(cursor, g_object_unref);
+        changed = true;
+    }
+    const bool hidden = player.pad_connected.load() || (player.touch && player.touch->Shown());
+    const int kind = hidden ? 1 : !player.have_game_cursor ? 0 : player.game_cursor ? 2 : 1;
+    if (!changed && kind == player.cursor_kind) return;
+    player.cursor_kind = kind;
+    auto blank = kind == 1 ? gdk_cursor_new_for_display(display, GDK_BLANK_CURSOR) : nullptr;
+    gdk_window_set_cursor(window, kind == 2 ? player.game_cursor.get() : blank);
+    if (blank) g_object_unref(blank);
 }
 
 // A finger outside the on-screen controller is the mouse: it presses where
@@ -1065,6 +1128,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             const bool relative = player.session.PointerRelative();
             if (!relative) player.freed = player.grab_refused = false;
             Capture(player, focused && relative && !player.freed && player.Playing());
+            UpdateCursor(player);
         }
         if (const auto revision = player.session.KeyboardRevision(); revision != player.keyboard_revision)
         {
