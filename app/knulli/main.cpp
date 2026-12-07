@@ -247,6 +247,7 @@ class Handheld final : public lunanx::ui::SceneHost
     std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START"; }
     // Handhelds have no keyboard in game.
     bool KeyboardInGame() override { return false; }
+    bool VideoTuning() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.

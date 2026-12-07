@@ -109,6 +109,8 @@ class SceneHost
     virtual bool TouchControls() { return TouchScreen(); }
     // The players send a keyboard to the game, as a controller or as keys.
     virtual bool KeyboardInGame() { return true; }
+    // The player decodes in software and offers its optimizations (KNULLI).
+    virtual bool VideoTuning() { return false; }
     // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
     // device has its own (a handheld without sticks).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }

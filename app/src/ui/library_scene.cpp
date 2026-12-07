@@ -1374,7 +1374,7 @@ void LibraryScene::SubmitSearch()
 std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
 {
     return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
-                           true);
+                           true, host_.VideoTuning());
 }
 
 // The settings screen, as on the Mac: categories on the left, the rows of the
@@ -1413,6 +1413,7 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
             entry.kind = binary ? 1 : 0;
             entry.on = choice.selected == 1;
             category.rows.push_back(std::move(entry));
+            if (!choice.note.empty()) category.rows.push_back({choice.note, {}, 3});
         }
         close_group();
         return category;

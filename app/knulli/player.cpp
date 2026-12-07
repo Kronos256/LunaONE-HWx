@@ -60,19 +60,27 @@ int EnvironmentNumber(const char* name, int fallback)
     return value && *value ? std::atoi(value) : fallback;
 }
 
-// H.264 in software on the handheld's four cores. The deblocking filter is
-// skipped (LUNAONE_DEBLOCK=1 keeps it): its cost is high on these cores and
-// the picture is shrunk to the screen anyway.
+// H.264 in software on the handheld's four cores. By default the deblocking
+// filter is skipped, its cost being high on these cores, and pictures are
+// decoded on frame threads. Settings › Advanced settings › Video optimization
+// keeps the filter (no block artifacts, which build up until the next
+// keyframe without it) and turns on the low latency mode (slice threads only,
+// each picture out as soon as it is decoded). LUNAONE_DEBLOCK and
+// LUNAONE_LOW_DELAY, when set, take precedence over the settings.
 class Decoder
 {
   public:
-    explicit Decoder(int fps) : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps))
+    Decoder(int fps, bool deblocking, bool low_delay) : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps))
     {
+        deblocking = EnvironmentNumber("LUNAONE_DEBLOCK", deblocking) != 0;
+        low_delay = EnvironmentNumber("LUNAONE_LOW_DELAY", low_delay) != 0;
+        lunanx::LogRuntimeEvent("knulli", "decoder", std::string("deblocking=") + (deblocking ? "1" : "0") +
+                                                         " low_delay=" + (low_delay ? "1" : "0"));
         context_ = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
         if (context_)
         {
             context_->thread_count = std::clamp(EnvironmentNumber("LUNAONE_DECODE_THREADS", 3), 1, 8);
-            if (EnvironmentNumber("LUNAONE_LOW_DELAY", 0))
+            if (low_delay)
             {
                 context_->thread_type = FF_THREAD_SLICE;
                 context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
@@ -82,7 +90,7 @@ class Decoder
                 context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
             }
             context_->flags2 |= AV_CODEC_FLAG2_FAST;
-            if (!EnvironmentNumber("LUNAONE_DEBLOCK", 0)) context_->skip_loop_filter = AVDISCARD_ALL;
+            if (!deblocking) context_->skip_loop_filter = AVDISCARD_ALL;
         }
         if (!context_ || !frame_ || !packet_ || avcodec_open2(context_, nullptr, nullptr) < 0)
         {
@@ -459,7 +467,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
 {
     const auto settings = lunanx::LoadPlaybackPreferences();
     const auto resolved = lunanx::ResolvedPlaybackPreferences(settings);
-    Decoder decoder(resolved.fps);
+    Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay);
     Audio audio(settings);
     std::mutex status_mutex;
     std::string status = lunanx::LaunchStatusText({}, 1);

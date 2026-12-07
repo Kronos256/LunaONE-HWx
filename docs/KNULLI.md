@@ -31,6 +31,12 @@ The handheld has no sticks. **Settings › Controller › D-pad as left stick** 
 
 On its first start, LunaONE chooses the **Low** quality profile: Baseline, 720p, 30 frames a second, 5 Mbit/s. That stream is the lightest for the H700 to decode. **Settings › Quality profile** can change it.
 
+**Settings › Advanced settings › Video optimization** has two switches, both off at first:
+- **Deblocking filter** reduces visual compression artifacts: the blocks that can stay on the picture, even when nothing moves.
+- **Low latency mode** decodes each picture as soon as it arrives.
+
+Try them if the picture shows blocks or does not feel smooth: on some handhelds they make it cleaner and smoother, on others the deblocking filter costs too much. Thanks to **Kronos256**, who found this combination on a ROCKNIX RGB30 (RK3566) and suggested these settings.
+
 ## When something goes wrong
 
 LunaONE writes two logs in its folder on the SD card:
@@ -42,10 +48,10 @@ The sign-in and the settings are also in `lunaone/data`. Do not share that folde
 ## How it works
 
 - **Display.** The library is drawn in software into a picture (`app/knulli/canvas.cpp`), with stb_truetype for the text and stb_image for the covers. SDL shows that picture, so no particular graphics driver is needed.
-- **Video.** The H.264 stream is decoded in software by a small static FFmpeg, on three threads, without the deblocking filter. SDL shows the YUV picture scaled to the screen.
-- **Environment variables.**
-  - `LUNAONE_DEBLOCK=1` keeps the deblocking filter.
-  - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency.
+- **Video.** The H.264 stream is decoded in software by a small static FFmpeg, on three threads. Unless **Deblocking filter** is on, it skips the deblocking filter. SDL shows the YUV picture scaled to the screen.
+- **Environment variables.** When set, they take precedence over the settings.
+  - `LUNAONE_DEBLOCK=1` keeps the deblocking filter (`0` skips it).
+  - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads).
   - `LUNAONE_DECODE_THREADS=n` sets the number of decoder threads.
 - **Libraries.** SDL2 and libcurl come from KNULLI. FFmpeg, Opus, Mbed TLS, the C++ library and the fonts ship with LunaONE.
 - **Controls.** KNULLI usually gives SDL a mapping for the built-in controls. When it does not, `LunaONE.sh` asks PortMaster, if it is installed. Failing that, LunaONE builds a mapping from EmulationStation's `es_input.cfg`, as KNULLI does for its emulators. If A and B end up swapped, use **Settings › Controller › Swap A/B**.

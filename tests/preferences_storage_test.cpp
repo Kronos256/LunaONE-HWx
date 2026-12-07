@@ -95,6 +95,18 @@ int main()
     assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().text_size == 120);
     loaded.text_size = 100;
     assert(SavePlaybackPreferences(loaded));
+    // The KNULLI decoder's options, off by default, are kept after the text size.
+    assert(!loaded.deblocking && !loaded.low_delay);
+    loaded.deblocking = true;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.deblocking && !loaded.low_delay && loaded.text_size == 100);
+    loaded.low_delay = true;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.deblocking && loaded.low_delay);
+    loaded.deblocking = loaded.low_delay = false;
+    assert(SavePlaybackPreferences(loaded));
     loaded.touch_controls = false;
 
     // Each controller row of the settings screen changes only its option.

@@ -40,6 +40,24 @@ int main()
     assert(PictureFilter(PlaybackFilter::Strong).denoise == 0.13f && PictureFilter(PlaybackFilter::Strong).sharpen == 0.20f);
     const auto listed = PlaybackChoices(PlaybackPreferences{}, true, true);
     assert(listed.size() == PlaybackChoices(PlaybackPreferences{}).size() + 2);
+    // The software decoder's two rows, last in the advanced settings under
+    // their heading, each with a line that says what it does.
+    {
+        const auto tuned = PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, true);
+        assert(tuned.size() == PlaybackChoices(PlaybackPreferences{}).size() + 2);
+        const auto& deblock = tuned[tuned.size() - 2];
+        const auto& low_delay = tuned.back();
+        assert(deblock.title == Tr("Filtre de déblocage") && low_delay.title == Tr("Mode faible latence"));
+        assert(deblock.section == PlaybackSection::Advanced && deblock.group == Tr("Optimisation vidéo") &&
+               low_delay.group == deblock.group && !deblock.note.empty() && !low_delay.note.empty());
+        assert(deblock.selected == 0 && low_delay.selected == 0);
+        PlaybackPreferences changed;
+        deblock.apply(changed, 1);
+        low_delay.apply(changed, 1);
+        assert(changed.deblocking && changed.low_delay);
+        assert(std::ranges::none_of(PlaybackChoices(PlaybackPreferences{}),
+                                    [](const auto& row) { return !row.note.empty(); }));
+    }
     const auto filter_row = std::ranges::find_if(listed, [](const auto& row) { return row.title == Tr("Filtre d’image"); });
     assert(filter_row != listed.end() && filter_row->labels.size() == 3 && filter_row->selected == 1);
     PlaybackPreferences strong;

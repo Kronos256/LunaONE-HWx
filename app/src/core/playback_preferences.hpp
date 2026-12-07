@@ -83,6 +83,11 @@ struct PlaybackPreferences
     int keyboard_button_opacity = 60;
     // The text of the library and settings, in percent of its usual size.
     int text_size = 100;
+    // KNULLI handhelds, whose software decoder skips H.264's deblocking filter
+    // to save time: keep it (no block artifacts), and decode each picture as
+    // soon as it comes (slice threads only, no frame threading delay).
+    bool deblocking = false;
+    bool low_delay = false;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
@@ -143,17 +148,20 @@ struct PlaybackChoice
     std::function<void(PlaybackPreferences&, std::size_t)> apply;
     // The sub-heading it sits under in its section (translated), or empty.
     std::string group = {};
+    // A line under the row that says what it does (translated), or empty.
+    std::string note = {};
 };
 
 bool ValidPlaybackPreferences(const PlaybackPreferences& settings);
 PlaybackPreferences LoadPlaybackPreferences();
 bool SavePlaybackPreferences(const PlaybackPreferences& settings);
 input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
-// The decoder, picture filter, full-screen, on-screen controller and text
-// size rows are listed only by the players that honour them.
+// The decoder, picture filter, full-screen, on-screen controller, text size
+// and software decoder optimization rows are listed only by the players that
+// honour them.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
                                             bool filter_choice = false, bool fullscreen_choice = false,
                                             bool touch_choice = false, bool keyboard_choice = true,
-                                            bool text_size_choice = false);
+                                            bool text_size_choice = false, bool video_tuning_choice = false);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

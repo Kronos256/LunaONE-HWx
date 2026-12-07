@@ -256,6 +256,10 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the size of the text.
                         int text_size = 0;
                         if (file >> text_size && Contains(TextSizes, text_size)) extended.text_size = text_size;
+                        // Then the KNULLI decoder's deblocking filter and low latency mode.
+                        bool deblocking = false, low_delay = false;
+                        if (file >> deblocking) extended.deblocking = deblocking;
+                        if (file >> low_delay) extended.low_delay = low_delay;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -285,7 +289,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.touch_size << ' ' << (settings.touch_layout.empty() ? "-" : settings.touch_layout) << ' '
              << settings.dpad_as_stick << ' ' << settings.keyboard_as_controller << ' ' << settings.keyboard_button
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
-             << settings.text_size << '\n';
+             << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -326,7 +330,7 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
-                                            bool keyboard_choice, bool text_size_choice)
+                                            bool keyboard_choice, bool text_size_choice, bool video_tuning_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -475,6 +479,17 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         std::vector<std::string>(Regions.begin(), Regions.end()), std::vector<std::string>(Regions.begin(), Regions.end()));
     numbers("Tampon audio", &PlaybackPreferences::buffer_ms, Buffers, " ms");
     toggle("Infos techniques en jeu", &PlaybackPreferences::diagnostics, "Désactivé", "Activé");
+    // The software decoder of the KNULLI handhelds, under its own heading.
+    // Kronos256 found that both make the picture cleaner and smoother on some
+    // Anbernic and RK3566 handhelds.
+    if (video_tuning_choice)
+    {
+        toggle("Filtre de déblocage", &PlaybackPreferences::deblocking, "Désactivé", "Activé");
+        choices.back().note = Tr("Réduit les artefacts visuels de compression.");
+        toggle("Mode faible latence", &PlaybackPreferences::low_delay, "Désactivé", "Activé");
+        choices.back().note = Tr("Active le mode de faible latence.");
+        for (auto row = choices.end() - 2; row != choices.end(); ++row) row->group = Tr("Optimisation vidéo");
+    }
     return choices;
 }
 }

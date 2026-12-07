@@ -165,8 +165,13 @@ int main()
     {
         auto larger = LoadPlaybackPreferences();
         assert(larger.text_size == 100);
+        // The play button's label ("▶   JOUER" on KNULLI, drawn without icons).
         const auto title = [](const std::vector<ui::Paint>& all) {
-            return std::ranges::find_if(all, [](const auto& paint) { return paint.text == "JOUER"; })->size;
+            const auto play = std::ranges::find_if(all, [](const auto& paint) {
+                return paint.kind == ui::Paint::Kind::Text && paint.text.ends_with("JOUER");
+            });
+            assert(play != all.end());
+            return play->size;
         };
         const float usual = title(scene.Draw(1280, 720));
         larger.text_size = 130;

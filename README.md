@@ -54,6 +54,7 @@ The release page explains how to install each one. Once installed, **Settings �
 - **A virtual gamepad you can fully customize.** In its editor, show or hide, move, enlarge or shrink every control, including A, B, X and Y one by one. Layouts saved with an earlier version are kept.
 - **The gamepad and ABC buttons, your way.** Hold either one to open the editor, where both can be moved and resized. **Settings › Controller** sets the opacity of each, down to 0 % (out of sight, but a tap still works), or hides ABC entirely; LB + LT + RB + RT still opens the keyboard.
 - **The D-pad stays a D-pad.** When Steam, DS4Windows or a controller's keyboard mode also sends the D-pad as arrow keys, the D-pad no longer moves like the left stick.
+- **Video optimization on Anbernic handhelds (KNULLI).** **Settings › Advanced settings › Video optimization** turns on the **deblocking filter**, which reduces visual compression artifacts, and the **low latency mode**, for a cleaner and smoother picture on some handhelds. Thanks to **Kronos256** for the idea. See [docs/KNULLI.md](docs/KNULLI.md).
 
 ## Screenshots
 
@@ -173,6 +174,8 @@ How it works, the source layout and build instructions are in [docs/DEVELOPMENT.
 
 ## License and credits
 
-LunaONE is created by **KazaR-RooT** and released under the [GPL-3.0](LICENSE). It grew out of **[LunaNX](https://github.com/kazar-root/LunaNX)**, the Amazon Luna client for the Nintendo Switch. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
+LunaONE is created by **KazaR-RooT** and released under the [GPL-3.0](LICENSE). It grew out of **[LunaNX](https://github.com/kazar-root/LunaNX)**, the Amazon Luna client for the Nintendo Switch.
+
+Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
 
 <p align="center"><sub>LunaONE is not affiliated with, endorsed by or sponsored by Amazon or Amazon Luna.</sub></p>
