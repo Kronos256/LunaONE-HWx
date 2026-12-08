@@ -51,6 +51,8 @@ On mainline Linux, as ROCKNIX runs it, the RK3566 exposes its Hantro VPU through
 
 The hardware decoder ignores the deblocking filter and low latency switches, which tune the software decoder only. If the stream is larger than 1080p or uses a profile the Hantro cannot take, LunaONE logs the failure and switches to software for the rest of the game.
 
+By default each decoded picture is copied once out of the VPU's buffer on the CPU, which costs about 0.7 of one core at 720p60. Setting `LUNAONE_HWDEC_ZEROCOPY=1` imports the VPU's dma-buf straight into the GPU instead: the copy disappears and the decode thread goes almost idle. It is opt-in for now, and falls back to the copy by itself when the display stack cannot import the buffer.
+
 The journal (`lunaone/data/runtime.log`) records what happened: `decoder_request`, `video_device`, `media_devices`, `ffmpeg_info` (the V4L2 media driver FFmpeg picked), `decoder` with `backend=v4l2request` or `backend=software`, `hwdec_unavailable` or `hwdec_fallback` when the hardware was not used, and `stream_metrics` with the backend and the decoded picture count. See [HWDEC.md](HWDEC.md) for the kernel and FFmpeg details and the verification commands.
 
 ## When something goes wrong
@@ -67,6 +69,7 @@ The sign-in and the settings are also in `lunaone/data`. Do not share that folde
 - **Video.** The H.264 stream is decoded by a small static FFmpeg. On the H700, which has no video decoder the kernel drives, this is software, on three threads. On the RK3566 (ROCKNIX and other mainline kernels), the Hantro VPU decodes through the V4L2 Request API, as on [ROCKNIX](https://rocknix.org) itself. SDL shows the YUV picture scaled to the screen; the software path sends IYUV, the hardware path the NV12 the VPU produces.
 - **Environment variables.** When set, they take precedence over the settings.
   - `LUNAONE_HWDEC=auto` follows **Settings › Advanced settings › Décodage vidéo**; `off` keeps the software decoder; `v4l2request` tries the hardware decoder whatever the setting.
+  - `LUNAONE_HWDEC_ZEROCOPY=1` imports the VPU's dma-buf straight into the GPU instead of copying each picture on the CPU (about 0.7 core saved on the RK3566). Off by default; it falls back to the copy on its own when the display stack cannot take the dma-buf.
   - `LUNAONE_DEBLOCK=1` keeps the deblocking filter (`0` skips it); the hardware decoder ignores it.
   - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads); the hardware decoder ignores it.
   - `LUNAONE_DECODE_THREADS=n` sets the number of software decoder threads.

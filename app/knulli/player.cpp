@@ -22,9 +22,11 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_drm.h>
 #include <libswscale/swscale.h>
 }
 
+#include <dlfcn.h>
 #include <glob.h>
 #include <pthread.h>
 
@@ -47,6 +49,7 @@ extern "C" {
 #include <span>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,8 +71,16 @@ struct Picture
 {
     AVFrame* frame = nullptr;
     FramePool* pool = nullptr;
+    // The size to show (the codec's visible size: the VPU pads 1080p to 1088).
     int width = 0, height = 0;
+    // The size of the buffer behind the texture: equal to width/height, except
+    // for a DRM PRIME frame, where the texture covers the coded size and the
+    // render crops to the visible size.
+    int texture_width = 0, texture_height = 0;
     bool nv12 = false;
+    // Still in the VPU's DRM PRIME buffer: the renderer imports the dma-buf
+    // into a GL external texture instead of uploading pixels.
+    bool drm = false;
 };
 
 // Destinations for av_hwframe_transfer_data. Reusing a few frames keeps the
@@ -135,6 +146,175 @@ class FramePool
     std::mutex mutex_;
     std::condition_variable released_;
     std::vector<Entry> frames_;
+};
+
+// The EGL types and constants this file needs, declared here so the build
+// does not depend on EGL development headers (the same source also builds for
+// the H700, where the hardware path is never opened).
+using EglDisplay = void*;
+using EglContext = void*;
+using EglImage = void*;
+using EglClientBuffer = void*;
+using EglInt = int;
+using EglEnum = unsigned int;
+using EglBoolean = unsigned int;
+
+constexpr EglDisplay kNoEglDisplay = nullptr;
+constexpr EglImage kNoEglImage = nullptr;
+constexpr EglInt kEglWidth = 0x3057;
+constexpr EglInt kEglHeight = 0x3056;
+constexpr EglInt kEglExtensions = 0x3055;
+constexpr EglInt kEglNone = 0x3038;
+constexpr EglInt kEglLinuxDmaBuf = 0x3270;
+constexpr EglInt kEglLinuxDrmFourcc = 0x3271;
+constexpr EglInt kEglPlane0Fd = 0x3272;
+constexpr EglInt kEglPlane0Offset = 0x3273;
+constexpr EglInt kEglPlane0Pitch = 0x3274;
+constexpr EglInt kEglPlane1Fd = 0x3275;
+constexpr EglInt kEglPlane1Offset = 0x3276;
+constexpr EglInt kEglPlane1Pitch = 0x3277;
+constexpr EglInt kEglPlane0ModifierLo = 0x3443;
+constexpr EglInt kEglPlane0ModifierHi = 0x3444;
+constexpr EglInt kEglPlane1ModifierLo = 0x3445;
+constexpr EglInt kEglPlane1ModifierHi = 0x3446;
+// GL_TEXTURE_EXTERNAL_OES, for GL_OES_EGL_image_external.
+constexpr unsigned kGlTextureExternalOes = 0x8D65;
+// DRM_FORMAT_NV12, from the fourcc.
+constexpr std::uint32_t kDrmFormatNv12 = 0x3231564E;
+
+bool ExtensionListed(const char* list, const char* name)
+{
+    return list && std::strstr(list, name) != nullptr;
+}
+
+// Imports the VPU's NV12 dma-buf into an EGLImage and attaches it to SDL's
+// external texture: no pixel is copied on the CPU. The image is rebuilt for
+// every picture: the Hantro recycles its capture buffers, and a cached image
+// could keep pointing at a buffer the VPU has since refilled.
+class DmaBufImporter
+{
+  public:
+    ~DmaBufImporter() { Clear(); }
+
+    bool Initialize(SDL_Renderer* renderer)
+    {
+        SDL_RendererInfo info {};
+        if (SDL_GetRendererInfo(renderer, &info) != 0 || !info.name ||
+            std::strcmp(info.name, "opengles2") != 0)
+            return false;
+        bool external = false;
+        for (Uint32 i = 0; i < info.num_texture_formats; ++i)
+            if (info.texture_formats[i] == SDL_PIXELFORMAT_EXTERNAL_OES) external = true;
+        if (!external) return false;
+
+        library_ = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!library_) library_ = dlopen("libEGL.so", RTLD_NOW | RTLD_LOCAL);
+        if (!library_) return false;
+        get_display_ = reinterpret_cast<decltype(get_display_)>(dlsym(library_, "eglGetCurrentDisplay"));
+        query_string_ = reinterpret_cast<decltype(query_string_)>(dlsym(library_, "eglQueryString"));
+        get_proc_ = reinterpret_cast<decltype(get_proc_)>(dlsym(library_, "eglGetProcAddress"));
+        create_image_ = reinterpret_cast<decltype(create_image_)>(dlsym(library_, "eglCreateImageKHR"));
+        destroy_image_ = reinterpret_cast<decltype(destroy_image_)>(dlsym(library_, "eglDestroyImageKHR"));
+        if (get_proc_)
+        {
+            if (!create_image_)
+                create_image_ = reinterpret_cast<decltype(create_image_)>(get_proc_("eglCreateImageKHR"));
+            if (!destroy_image_)
+                destroy_image_ = reinterpret_cast<decltype(destroy_image_)>(get_proc_("eglDestroyImageKHR"));
+        }
+        if (!get_display_ || !query_string_ || !create_image_ || !destroy_image_) return false;
+        display_ = get_display_();
+        if (display_ == kNoEglDisplay) return false;
+        const char* extensions = query_string_(display_, kEglExtensions);
+        if (!ExtensionListed(extensions, "EGL_EXT_image_dma_buf_import")) return false;
+        modifiers_ = ExtensionListed(extensions, "EGL_EXT_image_dma_buf_import_modifiers");
+        gl_image_ = reinterpret_cast<decltype(gl_image_)>(SDL_GL_GetProcAddress("glEGLImageTargetTexture2DOES"));
+        if (!gl_image_) return false;
+        const auto get_string =
+            reinterpret_cast<const unsigned char* (*)(unsigned)>(SDL_GL_GetProcAddress("glGetString"));
+        const char* gl = get_string ? reinterpret_cast<const char*>(get_string(0x1F03)) : nullptr;
+        if (!ExtensionListed(gl, "GL_OES_EGL_image_external")) return false;
+        ready_ = true;
+        return true;
+    }
+
+    bool Ready() const { return ready_; }
+
+    // Binds the SDL external texture and points it at the frame's dma-buf.
+    // Must run on the render thread.
+    bool Attach(SDL_Texture* texture, const AVFrame* frame, int width, int height)
+    {
+        if (!ready_ || !texture || !frame || !frame->data[0]) return false;
+        const auto* description = reinterpret_cast<const AVDRMFrameDescriptor*>(frame->data[0]);
+        if (!description || description->nb_layers < 1) return false;
+        const auto& layer = description->layers[0];
+        if (layer.format != kDrmFormatNv12 || layer.nb_planes < 2) return false;
+        const auto& first = layer.planes[0];
+        const auto& second = layer.planes[1];
+        if (first.object_index >= description->nb_objects || second.object_index >= description->nb_objects)
+            return false;
+        const auto& first_object = description->objects[first.object_index];
+        const auto& second_object = description->objects[second.object_index];
+        if (!modifiers_ && (first_object.format_modifier != 0 || second_object.format_modifier != 0)) return false;
+
+        float texture_width = 1.0f, texture_height = 1.0f;
+        if (SDL_GL_BindTexture(texture, &texture_width, &texture_height) != 0)
+        {
+            lunanx::LogRuntimeEvent("knulli", "hwdec_zerocopy", std::string("bind_failed ") + SDL_GetError());
+            return false;
+        }
+        std::vector<EglInt> attributes {
+            kEglWidth, width, kEglHeight, height, kEglLinuxDrmFourcc, static_cast<EglInt>(kDrmFormatNv12),
+            kEglPlane0Fd, first_object.fd, kEglPlane0Offset, static_cast<EglInt>(first.offset),
+            kEglPlane0Pitch, static_cast<EglInt>(first.pitch),
+            kEglPlane1Fd, second_object.fd, kEglPlane1Offset, static_cast<EglInt>(second.offset),
+            kEglPlane1Pitch, static_cast<EglInt>(second.pitch)};
+        if (modifiers_)
+        {
+            attributes.push_back(kEglPlane0ModifierLo);
+            attributes.push_back(static_cast<EglInt>(first_object.format_modifier & 0xFFFFFFFFu));
+            attributes.push_back(kEglPlane0ModifierHi);
+            attributes.push_back(static_cast<EglInt>(first_object.format_modifier >> 32));
+            attributes.push_back(kEglPlane1ModifierLo);
+            attributes.push_back(static_cast<EglInt>(second_object.format_modifier & 0xFFFFFFFFu));
+            attributes.push_back(kEglPlane1ModifierHi);
+            attributes.push_back(static_cast<EglInt>(second_object.format_modifier >> 32));
+        }
+        attributes.push_back(kEglNone);
+        const EglImage image =
+            create_image_(display_, kNoEglDisplay, kEglLinuxDmaBuf, kNoEglDisplay, attributes.data());
+        if (image == kNoEglImage)
+        {
+            SDL_GL_UnbindTexture(texture);
+            lunanx::LogRuntimeEvent("knulli", "hwdec_zerocopy", "eglCreateImageKHR failed");
+            return false;
+        }
+        // The GL texture keeps its own reference to the image, so it can be
+        // destroyed as soon as it is attached; the dma-buf itself stays alive
+        // through the picture's AVFrame.
+        gl_image_(kGlTextureExternalOes, image);
+        destroy_image_(display_, image);
+        SDL_GL_UnbindTexture(texture);
+        return true;
+    }
+
+    void Clear()
+    {
+        // Every image is destroyed right after use; kept for symmetry with
+        // the ready_ check in the destructor path.
+    }
+
+  private:
+    void* library_ = nullptr;
+    EglDisplay display_ = kNoEglDisplay;
+    bool ready_ = false;
+    bool modifiers_ = false;
+    EglDisplay (*get_display_)() = nullptr;
+    const char* (*query_string_)(EglDisplay, EglInt) = nullptr;
+    void* (*get_proc_)(const char*) = nullptr;
+    EglImage (*create_image_)(EglDisplay, EglContext, EglEnum, EglClientBuffer, const EglInt*) = nullptr;
+    EglBoolean (*destroy_image_)(EglDisplay, EglImage) = nullptr;
+    void (*gl_image_)(unsigned, void*) = nullptr;
 };
 
 int EnvironmentNumber(const char* name, int fallback)
@@ -285,8 +465,10 @@ const char* HardwareModeName(HardwareMode mode)
 class Decoder
 {
   public:
-    Decoder(int fps, bool deblocking, bool low_delay, lunanx::PlaybackDecoder preference, bool nv12_textures)
-        : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps)), nv12_textures_(nv12_textures)
+    Decoder(int fps, bool deblocking, bool low_delay, lunanx::PlaybackDecoder preference, bool nv12_textures,
+            bool zero_copy)
+        : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps)), nv12_textures_(nv12_textures),
+          zero_copy_(zero_copy)
     {
         ForwardFFmpegLog();
         deblocking_ = EnvironmentNumber("LUNAONE_DEBLOCK", deblocking) != 0;
@@ -297,7 +479,7 @@ class Decoder
         lunanx::LogRuntimeEvent("knulli", "decoder_request",
                                 std::string("preference=") + DecoderPreferenceName(preference) +
                                     " env=" + HardwareModeName(mode) + " nv12_textures=" +
-                                    (nv12_textures_ ? "1" : "0"));
+                                    (nv12_textures_ ? "1" : "0") + " zero_copy=" + (zero_copy_ ? "1" : "0"));
         const bool hardware = mode == HardwareMode::On ||
                               (mode == HardwareMode::Automatic && preference != lunanx::PlaybackDecoder::Software);
         bool opened = hardware && OpenHardware();
@@ -355,6 +537,11 @@ class Decoder
     std::uint64_t CopyMicroseconds() const { return copy_us_.load(); }
     std::uint64_t Copies() const { return copies_.load(); }
     const char* Backend() const { return hardware_ ? "v4l2request" : "software"; }
+    // Zero-copy is on while the renderer imports the VPU's dma-buf; it is
+    // turned off for good the first time an import fails, and the frames are
+    // then copied out of the dma-buf as before.
+    bool ZeroCopy() const { return zero_copy_.load(); }
+    void DisableZeroCopy() { zero_copy_ = false; }
 
   private:
     struct Unit
@@ -532,15 +719,53 @@ class Decoder
         }
     }
 
-    // Wraps a decoded frame. The VPU's DRM PRIME frame is copied once into a
-    // reused, cached NV12 frame: reading the dma-buf from the CPU is very slow
-    // (uncached memory), so uploading straight from it costs more than the
-    // copy. The software decoder's frames are only referenced.
+    // Wraps a decoded frame. By default the VPU's DRM PRIME frame is copied
+    // once into a reused, cached NV12 frame: reading the dma-buf from the CPU
+    // is very slow (uncached memory), so uploading straight from it costs more
+    // than the copy. With zero-copy the frame is kept in the VPU's buffer and
+    // the render thread imports its dma-buf into a GL external texture. The
+    // software decoder's frames are only referenced.
     std::shared_ptr<Picture> MakePicture(AVFrame* decoded)
     {
         AVFrame* owned = nullptr;
         FramePool* pool = nullptr;
         const bool hardware_frame = static_cast<AVPixelFormat>(decoded->format) == AV_PIX_FMT_DRM_PRIME;
+        // Zero-copy: keep the frame in the VPU's buffer (only a reference is
+        // taken, so the dma-buf stays alive) and let the render thread import
+        // it. The texture then covers the coded size; the render crops to the
+        // visible one.
+        if (hardware_frame && zero_copy_.load())
+        {
+            owned = av_frame_alloc();
+            if (!owned) return nullptr;
+            if (av_frame_ref(owned, decoded) < 0)
+            {
+                av_frame_free(&owned);
+                return nullptr;
+            }
+            int visible_width = decoded->width, visible_height = decoded->height;
+            if (context_->width > 0) visible_width = std::min(visible_width, context_->width);
+            if (context_->height > 0) visible_height = std::min(visible_height, context_->height);
+            // NV12 samples chroma in pairs: even columns and lines only.
+            visible_width &= ~1;
+            visible_height &= ~1;
+            if (visible_width < 2 || visible_height < 2)
+            {
+                av_frame_free(&owned);
+                return nullptr;
+            }
+            auto picture = std::shared_ptr<Picture>(new Picture, [](Picture* picture) {
+                av_frame_free(&picture->frame);
+                delete picture;
+            });
+            picture->frame = owned;
+            picture->width = visible_width;
+            picture->height = visible_height;
+            picture->texture_width = decoded->width;
+            picture->texture_height = decoded->height;
+            picture->drm = true;
+            return picture;
+        }
         int visible_width = decoded->width, visible_height = decoded->height;
         if (hardware_frame)
         {
@@ -615,6 +840,8 @@ class Decoder
         picture->pool = pool;
         picture->width = width;
         picture->height = height;
+        picture->texture_width = width;
+        picture->texture_height = height;
         picture->nv12 = nv12;
         return picture;
     }
@@ -725,6 +952,7 @@ class Decoder
     std::atomic<std::uint64_t> copies_ {0};
     std::thread worker_;
     const bool nv12_textures_;
+    std::atomic<bool> zero_copy_ {false};
     bool deblocking_ = false, low_delay_ = false;
     int threads_ = 3;
     std::atomic<bool> hardware_ {false};
@@ -1071,8 +1299,15 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     lunanx::LogRuntimeEvent("knulli", "play", "game_id=" + game.game_id + " asin=" + game.asin + " title=" + game.title);
     const auto settings = lunanx::LoadPlaybackPreferences();
     const auto resolved = lunanx::ResolvedPlaybackPreferences(settings);
+    // Zero-copy is a prototype, off unless asked for: import the VPU's dma-buf
+    // into a GL external texture instead of copying it out. When the renderer
+    // or the Mali/EGL stack cannot do it, Initialize fails and the frames are
+    // copied as before.
+    DmaBufImporter importer;
+    const bool zero_copy = EnvironmentNumber("LUNAONE_HWDEC_ZEROCOPY", 0) != 0 && importer.Initialize(screen.renderer);
+    if (zero_copy) lunanx::LogRuntimeEvent("knulli", "hwdec_zerocopy", "enabled");
     Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay, settings.decoder,
-                    Nv12Textures(screen.renderer));
+                    Nv12Textures(screen.renderer), zero_copy);
     Audio audio(settings);
     std::mutex status_mutex;
     std::string status = lunanx::LaunchStatusText({}, 1);
@@ -1123,7 +1358,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         char copy_text[16];
         std::snprintf(copy_text, sizeof copy_text, "%.2f",
                       copies > 0 ? decoder.CopyMicroseconds() / 1000.0 / copies : 0.0);
-        return std::string("backend=") + decoder.Backend() + " shown=" + std::to_string(shown) +
+        return std::string("backend=") + decoder.Backend() + " zero_copy=" + (decoder.ZeroCopy() ? "1" : "0") +
+               " shown=" + std::to_string(shown) +
                " decoded=" + std::to_string(decoder.Decoded()) +
                " dropped=" + std::to_string(decoder.Dropped()) +
                " copy_ms=" + copy_text +
@@ -1310,22 +1546,44 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         bool drawn = false;
         if (auto picture = decoder.Take())
         {
-            const Uint32 wanted_format = picture->nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV;
-            if (!video || video_width != picture->width || video_height != picture->height ||
+            // A DRM PRIME picture is imported into a GL external texture; any
+            // other picture keeps its planes and goes into an NV12 or IYUV
+            // texture. The texture covers the picture's buffer size, which is
+            // the coded size for a DRM PRIME frame and the visible size for the
+            // others.
+            Uint32 wanted_format = SDL_PIXELFORMAT_IYUV;
+            if (picture->drm)
+                wanted_format = SDL_PIXELFORMAT_EXTERNAL_OES;
+            else if (picture->nv12)
+                wanted_format = SDL_PIXELFORMAT_NV12;
+            if (!video || video_width != picture->texture_width || video_height != picture->texture_height ||
                 video_format != wanted_format)
             {
                 if (video) SDL_DestroyTexture(video);
-                video = SDL_CreateTexture(screen.renderer, wanted_format, SDL_TEXTUREACCESS_STREAMING,
-                                          picture->width, picture->height);
-                video_width = picture->width;
-                video_height = picture->height;
+                video = SDL_CreateTexture(screen.renderer, wanted_format,
+                                          picture->drm ? SDL_TEXTUREACCESS_STATIC : SDL_TEXTUREACCESS_STREAMING,
+                                          picture->texture_width, picture->texture_height);
+                video_width = picture->texture_width;
+                video_height = picture->texture_height;
                 video_format = wanted_format;
                 if (!video) throw std::runtime_error(std::string("SDL: ") + SDL_GetError());
             }
             const auto upload_started = Clock::now();
-            // The frames hold their planes as decoded: NV12 straight from the
-            // VPU's mapped buffer, or the software decoder's 4:2:0 planes.
-            if (picture->nv12)
+            if (picture->drm)
+            {
+                // Point the external texture at the VPU's dma-buf: no pixel is
+                // copied. When the EGL/Mali stack refuses it, drop zero-copy
+                // for good and let the decoder copy the frames again.
+                if (!importer.Attach(video, picture->frame, picture->texture_width, picture->texture_height))
+                {
+                    decoder.DisableZeroCopy();
+                    lunanx::LogRuntimeEvent("knulli", "hwdec_zerocopy", "attach_failed falling_back");
+                    continue;
+                }
+            }
+            // The other frames hold their planes as decoded: NV12 straight from
+            // the VPU's mapped buffer, or the software decoder's 4:2:0 planes.
+            else if (picture->nv12)
                 SDL_UpdateNVTexture(video, nullptr, picture->frame->data[0], picture->frame->linesize[0],
                                     picture->frame->data[1], picture->frame->linesize[1]);
             else
@@ -1339,11 +1597,13 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255);
             SDL_RenderClear(screen.renderer);
             // The picture as large as the screen allows, in its own shape.
-            const double scale = std::min(static_cast<double>(width) / video_width, static_cast<double>(height) / video_height);
-            const int shown_w = static_cast<int>(video_width * scale), shown_h = static_cast<int>(video_height * scale);
+            const double scale = std::min(static_cast<double>(width) / picture->width, static_cast<double>(height) / picture->height);
+            const int shown_w = static_cast<int>(picture->width * scale), shown_h = static_cast<int>(picture->height * scale);
             const SDL_Rect target {(width - shown_w) / 2, (height - shown_h) / 2, shown_w, shown_h};
             picture_place = target;
-            SDL_RenderCopy(screen.renderer, video, nullptr, &target);
+            // A DRM PRIME texture covers the coded size; show the visible part.
+            const SDL_Rect source {0, 0, picture->width, picture->height};
+            SDL_RenderCopy(screen.renderer, video, picture->drm ? &source : nullptr, &target);
             ++shown;
             if (shown > 1)
                 gap_max_ms = std::max(gap_max_ms,

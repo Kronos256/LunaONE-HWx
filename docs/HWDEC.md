@@ -35,12 +35,13 @@ FFmpeg 9.0 still does not carry the V4L2 Request integration upstream: ROCKNIX a
 
 ## 4. Buffer sharing with the display pipeline
 
-Two levels are possible:
+Three levels are possible:
 
-1. **Implemented (v1, one CPU copy).** Hardware decode produces `AV_PIX_FMT_DRM_PRIME` NV12 frames. `av_hwframe_transfer_data` maps the V4L2 capture buffer and copies it into a normal NV12 frame; `SDL_UpdateNVTexture` uploads that to an NV12 texture. The CPU never decodes, but it does copy the picture once. That is already the bulk of the win on an RK3566.
-2. **Not implemented (zero-copy).** The DRM PRIME descriptor (`AVDRMFrameDescriptor`) carries the dmabuf; on this chip it is linear `DRM_FORMAT_NV12` (`DRM_FORMAT_MOD_LINEAR`), so the modifier is simply linear. It can be imported with `EGL_EXT_image_dma_buf_import` (`EGL_LINUX_DMA_BUF_EXT`, plane 0/1 FD, offset and pitch, `EGL_DMA_BUF_PLANE0_MODIFIER_LO/HI_EXT`), attached to an `SDL_PIXELFORMAT_EXTERNAL_OES` texture with `SDL_GL_BindTexture` plus `glEGLImageTargetTexture2DOES`. The pieces exist: SDL's GLES2 renderer has the `samplerExternalOES` shader and creates the OES texture without `glTexImage2D`; Mesa lists `GL_OES_EGL_image_external` for all drivers; Panfrost handles linear NV12 dmabufs. It still has to be verified on this exact KMSDRM/Panfrost stack, so it is not on by default.
+1. **Implemented and default (one CPU copy).** Hardware decode produces `AV_PIX_FMT_DRM_PRIME` NV12 frames. `av_hwframe_transfer_data` maps the V4L2 capture buffer and copies it into a normal NV12 frame; `SDL_UpdateNVTexture` uploads that to an NV12 texture. The CPU never decodes, but it does copy the picture once. On the RK3566 this copy costs about 12 ms per 720p frame, some 70 % of one core, because the VPU's capture buffer is uncached memory.
+2. **Implemented, opt-in (`LUNAONE_HWDEC_ZEROCOPY=1`).** The DRM PRIME frame is kept in the VPU's buffer and its dmabuf is imported into the GPU instead of being read by the CPU. Keeping a reference to the frame (`av_frame_ref`) holds the dmabuf alive for the VPU's capture buffer. On this chip the buffer is linear `DRM_FORMAT_NV12`, so the modifier is linear. `app/knulli/player.cpp` (`DmaBufImporter`) imports it with `EGL_EXT_image_dma_buf_import` (`EGL_LINUX_DMA_BUF_EXT`, plane 0/1 FD, offset, pitch, and `EGL_DMA_BUF_PLANE0_MODIFIER_LO/HI_EXT` when `EGL_EXT_image_dma_buf_import_modifiers` is present), attaches it to an `SDL_PIXELFORMAT_EXTERNAL_OES` texture with `SDL_GL_BindTexture` and `glEGLImageTargetTexture2DOES`, and renders with a source rectangle that crops the coded size to the codec's visible size (the VPU pads 1080p to 1088 lines). The EGLImage is created and destroyed for every picture, so a recycled capture buffer can never be sampled through a stale image. When the renderer is not `opengles2`, when a needed extension is missing, or when the first import fails, zero-copy is turned off for the rest of the game and the frames are copied as in item 1. **Measured on the RGB30: `luna-decode` falls from ~71 % to ~4 % of one core, `copy_ms` and `upload_ms` go to 0, and playback holds 59.4 fps at 720p60.**
+3. **Not implemented (Wayland `linux-dmabuf` scanout).** Handing the dmabuf straight to kwin as a `wl_buffer` for VOP2 plane scanout would remove even the GPU colour conversion, but it needs `wl_subcompositor`/`zwp_linux_dmabuf_v1` plumbing and only helps when nothing is drawn over the video. Left for later.
 
-The v1 path is deliberately conservative: one static FFmpeg for both the H700 and the RK3566, with the hardware decoder only when the device provides it.
+The default path stays deliberately conservative: one static FFmpeg for both the H700 and the RK3566, with the hardware decoder only when the device provides it. Zero-copy is off by default until its colours are checked against the NV12 path.
 
 ## 5. How to verify the decoder actually in use
 
@@ -79,21 +80,45 @@ ROCKNIX 20261206 (kernel 7.3.5), 720p60 H.264 streams in a 1280 × 720 window on
 - **Bowling chaotique**, 1 to 2 Mbps: same backend, 53 to 59 pictures per second;
 - `ffmpeg_info Using V4L2 media driver hantro-vpu (7.3.5) for S264` came before the first frame in both cases, and no `hwdec_*` line appeared.
 
-One earlier session presented about 36 fps (`shown` 355 for `decoded` 595 in 10 s) with the hardware decoder, and the same 36 fps with `LUNAONE_HWDEC=off`. The cap was therefore not in the decoder; replaying the same game later reached 53 to 59 fps, so it did not come back.
+#### Zero-copy (2026-12-08)
+
+Goat Simulator 3, 720p60, same game on the same build, `LUNAONE_HWDEC_ZEROCOPY=0` then `=1`, with EmulationStation left running:
+
+| Path | `zero_copy` | `copy_ms` | `upload_ms` | `luna-decode` | rate |
+| --- | --- | --- | --- | --- | --- |
+| pooled copy | 0 | 12.07 | 1 | 71.6 % | 35.8 / 60.2 fps |
+| dma-buf import | 1 | 0.00 | 0 | 4.0 % | 35.9 / 58.7 fps |
+
+Both sit near 36 fps here (see below), but the copy is gone: the decoder thread drops from ~71 % to ~4 % of one core, and `copy_ms`/`upload_ms` are 0.
+
+#### The intermittent ~36 fps cap: EmulationStation's UI
+
+The cap is outside LunaONE. On 2026-12-08 it reproduced with both paths (`shown` up by ~358 for `decoded` up by ~600 in 10 s, `gap_max_ms` ~36) and disappeared the moment EmulationStation was paused:
+
+```sh
+ES=$(pgrep -f emulationstation | head -n1); kill -STOP "$ES"   # pause the frontend
+# ... replay the same game ...
+# zero-copy, ES paused: shown 593 → 1187 → 1781 → 2375, i.e. 59.4 fps each
+# 10 s, decoded ~60/s, dropped 10 → 17 → 23 → 29, luna-decode ~4 %
+kill -CONT "$ES"                                               # resume it
+```
+
+With the frontend stopped, zero-copy holds **59.4 fps** at 720p60 with almost no dropped frames. `36 ≈ 59.94 × 3/5`: EmulationStation's animated UI is a second compositor client competing with kwin for the display, and whichever path LunaONE uses it can only get three of every five vblanks. It is not the VPU (decoded stays at 60/s) and not the copy (the cap is there with and without it). The earlier session saw the same 36 fps with `LUNAONE_HWDEC=off`, which fits: it is the compositor, not the decoder. Leaving the frontend running is the normal handheld case, so this is a ROCKNIX/KNULLI-side limitation to note, not a LunaONE bug.
 
 
 To force one path while testing, start the game with:
 
 ```sh
-LUNAONE_HWDEC=off ./LunaONE.sh          # software
-LUNAONE_HWDEC=v4l2request ./LunaONE.sh  # hardware, or a logged fallback
+LUNAONE_HWDEC=off ./LunaONE.sh                   # software
+LUNAONE_HWDEC=v4l2request ./LunaONE.sh           # hardware, or a logged fallback
+LUNAONE_HWDEC_ZEROCOPY=1 LUNAONE_HWDEC=v4l2request ./LunaONE.sh  # hardware, dma-buf import
 ```
 
-The two runs should show the same picture; the hardware one keeps the RK3566 CPU mostly idle while software decoding shows several cores busy (`top`, or the game's technical overlay).
+The two runs should show the same picture; the hardware one keeps the RK3566 CPU mostly idle while software decoding shows several cores busy (`top`, or the game's technical overlay). `stream_metrics` carries `zero_copy=1` while the dma-buf import is in use; `hwdec_zerocopy` records `enabled`, or `attach_failed falling_back` when the import failed and the copy took over.
 
 ## Implementation map
 
-- `app/knulli/player.cpp`: chooses the decoder (`settings.decoder`, `LUNAONE_HWDEC`), opens `v4l2request` through `av_hwdevice_find_type_by_name`, transfers DRM PRIME NV12 frames, renders NV12 with `SDL_UpdateNVTexture`, verifies the first frame really came from the VPU, falls back to software on failure, and logs the device nodes, FFmpeg messages and the backend.
+- `app/knulli/player.cpp`: chooses the decoder (`settings.decoder`, `LUNAONE_HWDEC`), opens `v4l2request` through `av_hwdevice_find_type_by_name`, transfers DRM PRIME NV12 frames (or imports them with `LUNAONE_HWDEC_ZEROCOPY`), renders NV12 with `SDL_UpdateNVTexture` or the dma-buf with an external OES texture, verifies the first frame really came from the VPU, falls back to software on failure, and logs the device nodes, FFmpeg messages and the backend. `DmaBufImporter` holds the EGL/GLES entry points it needs, so the file still builds without EGL headers.
 - `app/knulli/main.cpp`: offers the **Décodage vidéo** setting on KNULLI.
 - `app/src/ui/library_scene.*`: the per-player setting row.
 - `CMakeLists.txt`: links `libdrm` and `libudev` when they are present (required by the static FFmpeg with V4L2 Request).
