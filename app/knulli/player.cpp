@@ -957,6 +957,9 @@ void LeaveButtons::Reset()
 
 void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::luna::Game& game)
 {
+    // Which game is being launched, in the journal: the support log must say
+    // it, and the stream session's create_request only carries the identifier.
+    lunanx::LogRuntimeEvent("knulli", "play", "game_id=" + game.game_id + " asin=" + game.asin + " title=" + game.title);
     const auto settings = lunanx::LoadPlaybackPreferences();
     const auto resolved = lunanx::ResolvedPlaybackPreferences(settings);
     Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay, settings.decoder,
@@ -996,8 +999,16 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     LeaveButtons leave;
     std::uint64_t shown = 0;
     bool launching = true, leaving = false, cancel_was_down = true;
-    auto began = Clock::now(), next_launch_frame = Clock::now(), next_hud = Clock::now();
+    auto began = Clock::now(), next_launch_frame = Clock::now(), next_hud = Clock::now(), next_metrics = Clock::now();
     std::string hud;
+    const auto metrics_text = [&] {
+        const auto counters = session.Stats();
+        return std::string("backend=") + decoder.Backend() + " shown=" + std::to_string(shown) +
+               " decoded=" + std::to_string(decoder.Decoded()) +
+               " video_units=" + std::to_string(counters.video_units) +
+               " audio_packets=" + std::to_string(counters.audio_packets) +
+               " gamepad_changes=" + std::to_string(counters.gamepad_changes);
+    };
     // A USB mouse: its pointer shows once it moves, hidden and captured
     // (movements only) while the game asks; Ctrl+Alt+Shift+Z frees it until
     // the next click. The picture's place gives the pointer's in percent.
@@ -1198,6 +1209,15 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             picture_place = target;
             SDL_RenderCopy(screen.renderer, video, nullptr, &target);
             ++shown;
+            // The counters also go to the journal while the game runs, so a
+            // game that is killed or crashes still leaves proof of the decoder
+            // that produced the pictures. `backend` alone only says which
+            // decoder was opened; `decoded` and `shown` say it delivered.
+            if (now >= next_metrics)
+            {
+                lunanx::LogRuntimeEvent("knulli", "stream_metrics", metrics_text());
+                next_metrics = now + 10s;
+            }
             overlay.Sample({session.Stats().received_bytes, shown});
             if (overlay.Visible())
             {
@@ -1259,13 +1279,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     if (video) SDL_DestroyTexture(video);
     if (controller) SDL_GameControllerClose(controller);
     if (cover_download.valid()) cover_download.wait();
-    const auto counters = session.Stats();
-    lunanx::LogRuntimeEvent("knulli", "stream_metrics",
-                            std::string("backend=") + decoder.Backend() + " shown=" + std::to_string(shown) +
-                                " decoded=" + std::to_string(decoder.Decoded()) +
-                                " video_units=" + std::to_string(counters.video_units) +
-                                " audio_packets=" + std::to_string(counters.audio_packets) +
-                                " gamepad_changes=" + std::to_string(counters.gamepad_changes));
+    lunanx::LogRuntimeEvent("knulli", "stream_metrics", metrics_text());
     if (const auto error = session.Error(); !error.empty()) throw std::runtime_error(error);
 }
 } // namespace lunaone::knulli
