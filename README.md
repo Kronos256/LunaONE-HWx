@@ -81,26 +81,26 @@ readback with the values expected from the NV12 planes. Mali's *default* externa
 conversion differs from SDL's NV12 shader by a mean of **7.23** per channel; with the
 BT.601 + narrow-range hints the error is **0.01**.
 
-### System use: HWx build vs the main build (in-game, Goat Simulator 3)
+### System use: HWx build vs the main build V1.5 (in-game, Goat Simulator 3)
 
 Same handheld, same settings (10 Mbit/s, 60 fps), EmulationStation paused, 20 s window.
-"Main build" is the stock LunaONE (software decoding).
+"Main build" is the stock LunaONE **V1.5** (software decoding).
 
 | Build | Stream | CPU (100 % = one core) | Cores | Decoder | Displayed fps | Frame drops |
 | --- | --- | --- | --- | --- | --- | --- |
 | **V1.5-HWx** | 720p60 | **35.5 %** | **0.36** | Hantro VPU, zero-copy | ~57–59 | `dropped` 11–19 / 10 s, one 415 ms hitch |
 | **V1.5-HWx** | 1080p60 | **40.6 %** | **0.41** | Hantro VPU, zero-copy | **59.4** | `dropped` 14–33 / 10 s, `gap_max_ms` ≤ 39 |
-| Main build (software) | 720p60 | 125.6 % | 1.26 | software, 5 threads | not logged | — |
-| Main build (software) | 1080p60 | 180.7 % | 1.81 | software, 5 threads | not logged | `received_fps` dips to 56–58 |
+| Main build V1.5 (software) | 720p60 | 125.6 % | 1.26 | software, 5 threads | not logged | — |
+| Main build V1.5 (software) | 1080p60 | 180.7 % | 1.81 | software, 5 threads | not logged | `received_fps` dips to 56–58 |
 
 - HWx build uses about **3.5× less CPU at 720p60 and 4.4× less at 1080p60** than the software
   build.
 - At 1080p60 HWx build holds **59.4 fps with no stall** (`gap_max_ms` 27–39 ms), while the
-  software build climbs to ~1.8 cores and its `received_fps` falls below 60.
+  V1.5 software build climbs to ~1.8 cores and its `received_fps` falls below 60.
 - At 720p60 both are smooth; HWx build shows the occasional hitch too (one 415 ms gap during
   the startup/ramp window). The `dropped` counter is the renderer keeping the newest picture
   when the VPU decodes slightly ahead: `shown` itself stays at ~59 fps.
-- The software build does **not** log presented frames, so it has no shown-fps or dropped
+- The V1.5 build does **not** log presented frames, so it has no shown-fps or dropped
   figure — see the diagnostics note below.
 
 ### Diagnostics added in this fork
