@@ -20,17 +20,26 @@
 #include <opus.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/error.h>
+#include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
 }
+
+#include <glob.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -47,11 +56,14 @@ namespace
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-// A decoded picture in YUV 4:2:0, as SDL's IYUV textures take it.
+// A decoded picture in YUV 4:2:0: IYUV planes for the software decoder, or an
+// interleaved UV plane for the hardware decoder, as SDL's NV12 texture takes
+// it. The hardware path reads the decoder's NV12 frames through FFmpeg.
 struct Picture
 {
     int width = 0, height = 0;
-    std::vector<std::uint8_t> y, u, v;
+    bool nv12 = false;
+    std::vector<std::uint8_t> y, u, v, uv;
 };
 
 int EnvironmentNumber(const char* name, int fallback)
@@ -60,40 +72,166 @@ int EnvironmentNumber(const char* name, int fallback)
     return value && *value ? std::atoi(value) : fallback;
 }
 
-// H.264 in software on the handheld's four cores. Settings › Advanced
-// settings › Video optimization, both on by default since V1.5: the
-// deblocking filter (no block artifacts, which build up until the next
-// keyframe without it) and the low latency mode (slice threads only, each
-// picture out as soon as it is decoded). Turned off, the filter is skipped,
-// its cost being high on these cores, and pictures are decoded on frame
-// threads. LUNAONE_DEBLOCK and LUNAONE_LOW_DELAY, when set, take precedence
-// over the settings.
+// The first line of a small text file, trimmed; empty when it cannot be read.
+std::string FirstLine(const std::string& path)
+{
+    std::ifstream file(path);
+    std::string line;
+    if (!std::getline(file, line)) return {};
+    const auto begin = line.find_first_not_of(" \t");
+    if (begin == std::string::npos) return {};
+    const auto end = line.find_last_not_of(" \t\r");
+    return line.substr(begin, end - begin + 1);
+}
+
+// The video nodes the kernel exposes, in the journal: they name the decoder
+// the device uses (hantro, rkvdec, ...) and the media controller node the
+// V4L2 Request API decoders are driven through.
+void LogVideoDevices()
+{
+    glob_t videos {};
+    if (glob("/sys/class/video4linux/video*", 0, nullptr, &videos) == 0)
+    {
+        for (std::size_t i = 0; i < videos.gl_pathc; ++i)
+        {
+            const std::string node = videos.gl_pathv[i];
+            std::error_code error;
+            const auto driver = std::filesystem::read_symlink(node + "/device/driver", error);
+            lunanx::LogRuntimeEvent("knulli", "video_device",
+                                    std::filesystem::path(node).filename().string() + " name=" +
+                                        FirstLine(node + "/name") + " dev=" + FirstLine(node + "/dev") +
+                                        " driver=" + (error ? std::string("?") : driver.filename().string()));
+        }
+        globfree(&videos);
+    }
+    else
+        lunanx::LogRuntimeEvent("knulli", "video_device", "none");
+
+    glob_t media {};
+    if (glob("/dev/media*", 0, nullptr, &media) == 0)
+    {
+        std::string nodes;
+        for (std::size_t i = 0; i < media.gl_pathc; ++i)
+            nodes += (nodes.empty() ? "" : " ") + std::string(media.gl_pathv[i]);
+        lunanx::LogRuntimeEvent("knulli", "media_devices", nodes);
+        globfree(&media);
+    }
+    else
+        lunanx::LogRuntimeEvent("knulli", "media_devices", "none");
+}
+
+std::string ErrorText(int error)
+{
+    char text[AV_ERROR_MAX_STRING_SIZE] {};
+    av_strerror(error, text, sizeof(text));
+    return text;
+}
+
+// FFmpeg's own messages go to the runtime journal, above all the V4L2 media
+// driver and video node it chose. Debug and trace stay out of it, and a
+// corrupt stream cannot flood the journal: the first messages only.
+void FFmpegLog(void*, int level, const char* format, va_list arguments)
+{
+    if (level > AV_LOG_INFO) return;
+    constexpr int kMaximumMessages = 300;
+    static std::atomic<int> forwarded {0};
+    const int index = forwarded.fetch_add(1, std::memory_order_relaxed);
+    if (index > kMaximumMessages) return;
+    if (index == kMaximumMessages)
+    {
+        lunanx::LogRuntimeEvent("knulli", "ffmpeg_info", "further FFmpeg messages suppressed");
+        return;
+    }
+    char text[512];
+    std::vsnprintf(text, sizeof(text), format, arguments);
+    std::string message(text);
+    while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) message.pop_back();
+    if (message.empty()) return;
+    lunanx::LogRuntimeEvent("knulli",
+                            level <= AV_LOG_ERROR ? "ffmpeg_error"
+                            : level <= AV_LOG_WARNING ? "ffmpeg_warning"
+                                                      : "ffmpeg_info",
+                            message);
+}
+
+void ForwardFFmpegLog()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        av_log_set_level(AV_LOG_INFO);
+        av_log_set_callback(FFmpegLog);
+    });
+}
+
+// LUNAONE_HWDEC=auto follows the "Video decoding" setting, =off keeps the
+// software decoder, =v4l2request tries the hardware one whatever the setting.
+enum class HardwareMode { Automatic, Off, On };
+
+HardwareMode HardwareDecodeMode()
+{
+    const char* value = std::getenv("LUNAONE_HWDEC");
+    if (!value || !*value) return HardwareMode::Automatic;
+    std::string mode(value);
+    std::transform(mode.begin(), mode.end(), mode.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    if (mode == "off" || mode == "0" || mode == "software") return HardwareMode::Off;
+    if (mode == "v4l2request" || mode == "on" || mode == "1" || mode == "hardware") return HardwareMode::On;
+    return HardwareMode::Automatic;
+}
+
+const char* DecoderPreferenceName(lunanx::PlaybackDecoder decoder)
+{
+    switch (decoder)
+    {
+    case lunanx::PlaybackDecoder::Hardware: return "hardware";
+    case lunanx::PlaybackDecoder::Software: return "software";
+    default: return "automatic";
+    }
+}
+
+const char* HardwareModeName(HardwareMode mode)
+{
+    switch (mode)
+    {
+    case HardwareMode::Off: return "off";
+    case HardwareMode::On: return "v4l2request";
+    default: return "auto";
+    }
+}
+
+// H.264 on the handheld. On an RK3566, mainline Linux exposes the Hantro VPU
+// through the V4L2 Request API and a patched FFmpeg decodes there, without
+// using the CPU; the frames come back as NV12. Everywhere else, and when the
+// hardware cannot open, the same static FFmpeg decodes in software on the
+// handheld's four cores. Settings › Advanced settings › Video optimization,
+// both on by default since V1.5: the deblocking filter (no block artifacts,
+// which build up until the next keyframe without it) and the low latency mode
+// (slice threads only, each picture out as soon as it is decoded); turned off,
+// the filter is skipped, its cost being high on these cores, and pictures are
+// decoded on frame threads. The hardware decoder ignores both. LUNAONE_DEBLOCK,
+// LUNAONE_LOW_DELAY and LUNAONE_HWDEC, when set, take precedence over the
+// settings.
 class Decoder
 {
   public:
-    Decoder(int fps, bool deblocking, bool low_delay) : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps))
+    Decoder(int fps, bool deblocking, bool low_delay, lunanx::PlaybackDecoder preference, bool nv12_textures)
+        : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps)), nv12_textures_(nv12_textures)
     {
-        deblocking = EnvironmentNumber("LUNAONE_DEBLOCK", deblocking) != 0;
-        low_delay = EnvironmentNumber("LUNAONE_LOW_DELAY", low_delay) != 0;
-        lunanx::LogRuntimeEvent("knulli", "decoder", std::string("deblocking=") + (deblocking ? "1" : "0") +
-                                                         " low_delay=" + (low_delay ? "1" : "0"));
-        context_ = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
-        if (context_)
-        {
-            context_->thread_count = std::clamp(EnvironmentNumber("LUNAONE_DECODE_THREADS", 3), 1, 8);
-            if (low_delay)
-            {
-                context_->thread_type = FF_THREAD_SLICE;
-                context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
-            }
-            else
-            {
-                context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
-            }
-            context_->flags2 |= AV_CODEC_FLAG2_FAST;
-            if (!deblocking) context_->skip_loop_filter = AVDISCARD_ALL;
-        }
-        if (!context_ || !frame_ || !packet_ || avcodec_open2(context_, nullptr, nullptr) < 0)
+        ForwardFFmpegLog();
+        deblocking_ = EnvironmentNumber("LUNAONE_DEBLOCK", deblocking) != 0;
+        low_delay_ = EnvironmentNumber("LUNAONE_LOW_DELAY", low_delay) != 0;
+        threads_ = std::clamp(EnvironmentNumber("LUNAONE_DECODE_THREADS", 3), 1, 8);
+        const auto mode = HardwareDecodeMode();
+        LogVideoDevices();
+        lunanx::LogRuntimeEvent("knulli", "decoder_request",
+                                std::string("preference=") + DecoderPreferenceName(preference) +
+                                    " env=" + HardwareModeName(mode) + " nv12_textures=" +
+                                    (nv12_textures_ ? "1" : "0"));
+        const bool hardware = mode == HardwareMode::On ||
+                              (mode == HardwareMode::Automatic && preference != lunanx::PlaybackDecoder::Software);
+        bool opened = hardware && OpenHardware();
+        if (!opened) opened = OpenSoftware(hardware);
+        if (!opened || !frame_ || !packet_)
         {
             Release();
             throw std::runtime_error("H.264 decoder unavailable.");
@@ -140,6 +278,7 @@ class Decoder
     }
 
     std::uint64_t Decoded() const { return decoded_.load(); }
+    const char* Backend() const { return hardware_ ? "v4l2request" : "software"; }
 
   private:
     struct Unit
@@ -149,6 +288,128 @@ class Decoder
         std::uint64_t generation;
         bool reset;
     };
+
+    void ApplySoftwareOptions()
+    {
+        context_->thread_count = threads_;
+        if (low_delay_)
+        {
+            context_->thread_type = FF_THREAD_SLICE;
+            context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        }
+        else
+        {
+            context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+        }
+        context_->flags2 |= AV_CODEC_FLAG2_FAST;
+        if (!deblocking_) context_->skip_loop_filter = AVDISCARD_ALL;
+    }
+
+    // The V4L2 Request API decoder: the Hantro (or another stateless) VPU
+    // decodes, and FFmpeg hands back DRM PRIME frames in the driver's NV12.
+    // Without a media controller node (the H700) it is not even tried, and
+    // the software decoder takes over.
+    bool OpenHardware()
+    {
+        const AVHWDeviceType type = av_hwdevice_find_type_by_name("v4l2request");
+        if (type == AV_HWDEVICE_TYPE_NONE)
+        {
+            lunanx::LogRuntimeEvent("knulli", "hwdec_unavailable", "ffmpeg_without_v4l2request");
+            return false;
+        }
+        // Stateless decoders live behind a media controller device. Without
+        // one (the H700), do not even try: the decoder would only fail on the
+        // first packet.
+        glob_t media {};
+        if (glob("/dev/media*", 0, nullptr, &media) != 0)
+        {
+            lunanx::LogRuntimeEvent("knulli", "hwdec_unavailable", "no_media_device");
+            return false;
+        }
+        globfree(&media);
+        int error = av_hwdevice_ctx_create(&hw_device_, type, nullptr, nullptr, 0);
+        if (error < 0)
+        {
+            lunanx::LogRuntimeEvent("knulli", "hwdec_unavailable", "device_create " + ErrorText(error));
+            hw_device_ = nullptr;
+            return false;
+        }
+        AVCodecContext* context = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
+        if (!context)
+        {
+            av_buffer_unref(&hw_device_);
+            return false;
+        }
+        context->hw_device_ctx = av_buffer_ref(hw_device_);
+        if (!context->hw_device_ctx)
+        {
+            avcodec_free_context(&context);
+            av_buffer_unref(&hw_device_);
+            return false;
+        }
+        // The stateless decoder keeps the decode order and its CAPTURE queue:
+        // one picture at a time, not frame threads.
+        context->thread_count = 1;
+        context->flags2 |= AV_CODEC_FLAG2_FAST;
+        context->extra_hw_frames = 4;
+        error = avcodec_open2(context, nullptr, nullptr);
+        if (error < 0)
+        {
+            lunanx::LogRuntimeEvent("knulli", "hwdec_unavailable", "open " + ErrorText(error));
+            avcodec_free_context(&context);
+            av_buffer_unref(&hw_device_);
+            return false;
+        }
+        context_ = context;
+        hardware_ = true;
+        lunanx::LogRuntimeEvent("knulli", "decoder", "backend=v4l2request pix_fmt=drm_prime");
+        return true;
+    }
+
+    bool OpenSoftware(bool after_hardware)
+    {
+        AVCodecContext* context = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
+        if (!context) return false;
+        context_ = context;
+        ApplySoftwareOptions();
+        const int error = avcodec_open2(context, nullptr, nullptr);
+        if (error < 0)
+        {
+            lunanx::LogRuntimeEvent("knulli", "decoder_error", "software_open " + ErrorText(error));
+            avcodec_free_context(&context_);
+            return false;
+        }
+        hardware_ = false;
+        lunanx::LogRuntimeEvent("knulli", "decoder",
+                                std::string("backend=software") + (after_hardware ? " reason=fallback" : "") +
+                                    " deblocking=" + (deblocking_ ? "1" : "0") + " low_delay=" +
+                                    (low_delay_ ? "1" : "0") + " threads=" + std::to_string(threads_));
+        return true;
+    }
+
+    // One decode failure waits for the next key frame; three in a row mean
+    // this stream does not fit the hardware (a profile or a size it cannot
+    // take) and the software decoder takes over for the rest of the game. A
+    // failure before the first decoded picture is fatal at once: the hardware
+    // does not work with this stream at all.
+    void HardwareFailed(const std::string& reason, bool fatal = false)
+    {
+        if (!hardware_) return;
+        if (!fatal && decoded_.load() > 0 && ++hardware_failures_ < 3) return;
+        lunanx::LogRuntimeEvent("knulli", "hwdec_fallback", reason);
+        AVCodecContext* previous = context_;
+        context_ = nullptr;
+        if (!OpenSoftware(true))
+        {
+            context_ = previous;
+            return;
+        }
+        avcodec_free_context(&previous);
+        av_buffer_unref(&hw_device_);
+        av_frame_free(&software_frame_);
+        av_frame_unref(frame_);
+        avcodec_flush_buffers(context_);
+    }
 
     void ResetQueue()
     {
@@ -181,46 +442,133 @@ class Decoder
         }
     }
 
+    std::shared_ptr<Picture> MakePicture(AVFrame* decoded)
+    {
+        AVFrame* source = decoded;
+        int visible_width = decoded->width, visible_height = decoded->height;
+        // The V4L2 Request decoder returns DRM PRIME frames. Transfer the NV12
+        // picture to memory: a copy, but the decoding itself stays on the VPU.
+        if (static_cast<AVPixelFormat>(decoded->format) == AV_PIX_FMT_DRM_PRIME)
+        {
+            if (!software_frame_ && !(software_frame_ = av_frame_alloc())) return nullptr;
+            av_frame_unref(software_frame_);
+            const int error = av_hwframe_transfer_data(software_frame_, decoded, 0);
+            if (error < 0)
+            {
+                lunanx::LogRuntimeEvent("knulli", "hwdec_transfer_failed", ErrorText(error));
+                return nullptr;
+            }
+            source = software_frame_;
+            // The capture buffer is the coded size (1088 lines for a 1080p
+            // stream); the codec's visible size is the one to show.
+            if (context_->width > 0) visible_width = std::min(visible_width, context_->width);
+            if (context_->height > 0) visible_height = std::min(visible_height, context_->height);
+        }
+        const auto format = static_cast<AVPixelFormat>(source->format);
+        int width = std::min(source->width, visible_width);
+        int height = std::min(source->height, visible_height);
+        if (width < 2 || height < 2 || width > 4096 || height > 2304) return nullptr;
+        if (format == AV_PIX_FMT_NV12)
+        {
+            // An NV12 texture has one sample per chroma pair: whole columns
+            // and lines only, as the Hantro VPU produces even sizes.
+            width &= ~1;
+            height &= ~1;
+        }
+        auto picture = std::make_shared<Picture>();
+        if (format == AV_PIX_FMT_NV12)
+        {
+            const int chroma_height = height / 2;
+            picture->width = width;
+            picture->height = height;
+            picture->y.resize(static_cast<std::size_t>(width) * height);
+            for (int row = 0; row < height; ++row)
+                std::memcpy(picture->y.data() + static_cast<std::size_t>(row) * width,
+                            source->data[0] + static_cast<std::ptrdiff_t>(row) * source->linesize[0], width);
+            if (nv12_textures_)
+            {
+                picture->nv12 = true;
+                picture->uv.resize(static_cast<std::size_t>(width) * chroma_height);
+                for (int row = 0; row < chroma_height; ++row)
+                    std::memcpy(picture->uv.data() + static_cast<std::size_t>(row) * width,
+                                source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1], width);
+            }
+            else
+            {
+                // A software SDL renderer takes IYUV only: split the UV plane.
+                const int chroma_width = width / 2;
+                picture->u.resize(static_cast<std::size_t>(chroma_width) * chroma_height);
+                picture->v.resize(picture->u.size());
+                for (int row = 0; row < chroma_height; ++row)
+                {
+                    const std::uint8_t* line = source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1];
+                    for (int column = 0; column < chroma_width; ++column)
+                    {
+                        picture->u[static_cast<std::size_t>(row) * chroma_width + column] = line[2 * column];
+                        picture->v[static_cast<std::size_t>(row) * chroma_width + column] = line[2 * column + 1];
+                    }
+                }
+            }
+            return picture;
+        }
+        const int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
+        picture->width = width;
+        picture->height = height;
+        picture->y.resize(static_cast<std::size_t>(width) * height);
+        picture->u.resize(static_cast<std::size_t>(chroma_width) * chroma_height);
+        picture->v.resize(picture->u.size());
+        if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P)
+        {
+            for (int row = 0; row < height; ++row)
+                std::memcpy(picture->y.data() + static_cast<std::size_t>(row) * width,
+                            source->data[0] + static_cast<std::ptrdiff_t>(row) * source->linesize[0], width);
+            for (int row = 0; row < chroma_height; ++row)
+            {
+                std::memcpy(picture->u.data() + static_cast<std::size_t>(row) * chroma_width,
+                            source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1], chroma_width);
+                std::memcpy(picture->v.data() + static_cast<std::size_t>(row) * chroma_width,
+                            source->data[2] + static_cast<std::ptrdiff_t>(row) * source->linesize[2], chroma_width);
+            }
+        }
+        else
+        {
+            scale_ = sws_getCachedContext(scale_, width, height, format, width, height, AV_PIX_FMT_YUV420P,
+                                          SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+            if (!scale_) return nullptr;
+            std::uint8_t* planes[] = {picture->y.data(), picture->u.data(), picture->v.data()};
+            const int strides[] = {width, chroma_width, chroma_width};
+            sws_scale(scale_, source->data, source->linesize, 0, height, planes, strides);
+        }
+        return picture;
+    }
+
     bool DecodeUnit(const Unit& unit)
     {
         av_packet_unref(packet_);
         if (av_new_packet(packet_, static_cast<int>(unit.bytes.size())) < 0) return false;
         std::memcpy(packet_->data, unit.bytes.data(), unit.bytes.size());
-        if (avcodec_send_packet(context_, packet_) < 0) return false;
-        while (avcodec_receive_frame(context_, frame_) >= 0)
+        int error = avcodec_send_packet(context_, packet_);
+        if (error < 0)
         {
-            const int width = frame_->width, height = frame_->height;
-            if (width < 2 || height < 2 || width > 4096 || height > 2304) return false;
-            auto picture = std::make_shared<Picture>();
-            picture->width = width;
-            picture->height = height;
-            const int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
-            picture->y.resize(static_cast<std::size_t>(width) * height);
-            picture->u.resize(static_cast<std::size_t>(chroma_width) * chroma_height);
-            picture->v.resize(picture->u.size());
-            const auto format = static_cast<AVPixelFormat>(frame_->format);
-            if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P)
+            HardwareFailed("send_packet " + ErrorText(error));
+            return false;
+        }
+        for (;;)
+        {
+            error = avcodec_receive_frame(context_, frame_);
+            if (error == AVERROR(EAGAIN) || error == AVERROR_EOF) break;
+            if (error < 0)
             {
-                for (int row = 0; row < height; ++row)
-                    std::memcpy(picture->y.data() + static_cast<std::size_t>(row) * width,
-                                frame_->data[0] + static_cast<std::ptrdiff_t>(row) * frame_->linesize[0], width);
-                for (int row = 0; row < chroma_height; ++row)
-                {
-                    std::memcpy(picture->u.data() + static_cast<std::size_t>(row) * chroma_width,
-                                frame_->data[1] + static_cast<std::ptrdiff_t>(row) * frame_->linesize[1], chroma_width);
-                    std::memcpy(picture->v.data() + static_cast<std::size_t>(row) * chroma_width,
-                                frame_->data[2] + static_cast<std::ptrdiff_t>(row) * frame_->linesize[2], chroma_width);
-                }
+                HardwareFailed("receive_frame " + ErrorText(error));
+                return false;
             }
-            else
+            auto picture = MakePicture(frame_);
+            if (!picture)
             {
-                scale_ = sws_getCachedContext(scale_, width, height, format, width, height, AV_PIX_FMT_YUV420P,
-                                              SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-                if (!scale_) return false;
-                std::uint8_t* planes[] = {picture->y.data(), picture->u.data(), picture->v.data()};
-                const int strides[] = {width, chroma_width, chroma_width};
-                sws_scale(scale_, frame_->data, frame_->linesize, 0, height, planes, strides);
+                HardwareFailed("transfer_failed", true);
+                return false;
             }
+            hardware_failures_ = 0;
             ++decoded_;
             std::lock_guard lock(mutex_);
             if (unit.generation == generation_) latest_ = std::move(picture);
@@ -232,9 +580,11 @@ class Decoder
     {
         if (scale_) sws_freeContext(scale_);
         scale_ = nullptr;
+        av_frame_free(&software_frame_);
         av_packet_free(&packet_);
         av_frame_free(&frame_);
         avcodec_free_context(&context_);
+        av_buffer_unref(&hw_device_);
     }
 
     AVCodecContext* context_ {};
@@ -251,6 +601,13 @@ class Decoder
     std::shared_ptr<Picture> latest_;
     std::atomic<std::uint64_t> decoded_ {0};
     std::thread worker_;
+    const bool nv12_textures_;
+    bool deblocking_ = false, low_delay_ = false;
+    int threads_ = 3;
+    std::atomic<bool> hardware_ {false};
+    int hardware_failures_ = 0;
+    AVBufferRef* hw_device_ {};
+    AVFrame* software_frame_ {};
 };
 
 // Opus to SDL's audio output, with the same buffer as the Linux player.
@@ -545,6 +902,17 @@ bool LunaKey(const SDL_Keysym& keysym, std::string& key, lunanx::input::KeyLocat
     }
     return false;
 }
+
+// The accelerated GLES2 renderer takes NV12 textures directly; the software
+// renderer does not, and the decoder then splits the chroma itself.
+bool Nv12Textures(SDL_Renderer* renderer)
+{
+    SDL_RendererInfo info {};
+    if (SDL_GetRendererInfo(renderer, &info) != 0) return false;
+    for (Uint32 i = 0; i < info.num_texture_formats; ++i)
+        if (info.texture_formats[i] == SDL_PIXELFORMAT_NV12) return true;
+    return false;
+}
 } // namespace
 
 bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::GamepadState& state)
@@ -597,7 +965,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
 {
     const auto settings = lunanx::LoadPlaybackPreferences();
     const auto resolved = lunanx::ResolvedPlaybackPreferences(settings);
-    Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay);
+    Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay, settings.decoder,
+                    Nv12Textures(screen.renderer));
     Audio audio(settings);
     std::mutex status_mutex;
     std::string status = lunanx::LaunchStatusText({}, 1);
@@ -626,6 +995,7 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     bool keyboard_shown = false;
     SDL_GameController* named = nullptr;
     SDL_Texture* video = nullptr;
+    Uint32 video_format = 0;
     int video_width = 0, video_height = 0;
     SDL_GameController* controller = OpenController();
     lunanx::PerformanceOverlay overlay(settings.diagnostics);
@@ -818,17 +1188,24 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
         bool drawn = false;
         if (auto picture = decoder.Take())
         {
-            if (!video || video_width != picture->width || video_height != picture->height)
+            const Uint32 wanted_format = picture->nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV;
+            if (!video || video_width != picture->width || video_height != picture->height ||
+                video_format != wanted_format)
             {
                 if (video) SDL_DestroyTexture(video);
-                video = SDL_CreateTexture(screen.renderer, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING,
+                video = SDL_CreateTexture(screen.renderer, wanted_format, SDL_TEXTUREACCESS_STREAMING,
                                           picture->width, picture->height);
                 video_width = picture->width;
                 video_height = picture->height;
+                video_format = wanted_format;
                 if (!video) throw std::runtime_error(std::string("SDL: ") + SDL_GetError());
             }
-            SDL_UpdateYUVTexture(video, nullptr, picture->y.data(), picture->width, picture->u.data(),
-                                 (picture->width + 1) / 2, picture->v.data(), (picture->width + 1) / 2);
+            if (picture->nv12)
+                SDL_UpdateNVTexture(video, nullptr, picture->y.data(), picture->width, picture->uv.data(),
+                                    picture->width);
+            else
+                SDL_UpdateYUVTexture(video, nullptr, picture->y.data(), picture->width, picture->u.data(),
+                                     (picture->width + 1) / 2, picture->v.data(), (picture->width + 1) / 2);
             launching = false;
             SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255);
             SDL_RenderClear(screen.renderer);
@@ -902,7 +1279,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     if (cover_download.valid()) cover_download.wait();
     const auto counters = session.Stats();
     lunanx::LogRuntimeEvent("knulli", "stream_metrics",
-                            "shown=" + std::to_string(shown) + " decoded=" + std::to_string(decoder.Decoded()) +
+                            std::string("backend=") + decoder.Backend() + " shown=" + std::to_string(shown) +
+                                " decoded=" + std::to_string(decoder.Decoded()) +
                                 " video_units=" + std::to_string(counters.video_units) +
                                 " audio_packets=" + std::to_string(counters.audio_packets) +
                                 " gamepad_changes=" + std::to_string(counters.gamepad_changes));

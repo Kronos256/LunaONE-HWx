@@ -277,9 +277,24 @@ if(LUNACORE_BUILD_KNULLI_APP)
     target_include_directories(lunaone_knulli PRIVATE third_party/stb "${LUNAONE_FFMPEG_PREFIX}/include")
     # The handheld's libstdc++ may be older than the compiler's: linked in.
     target_link_options(lunaone_knulli PRIVATE -static-libstdc++ -static-libgcc)
+    # A static FFmpeg built with the V4L2 Request API (RK3566 hardware H.264)
+    # references libdrm and libudev; a software-only FFmpeg does not, and the
+    # extra libraries are harmless. KNULLI ships both.
+    find_library(LUNAONE_DRM_LIBRARY drm)
+    find_library(LUNAONE_UDEV_LIBRARY udev)
+    set(LUNAONE_FFMPEG_SYSTEM_LIBS "")
+    if(LUNAONE_DRM_LIBRARY)
+        list(APPEND LUNAONE_FFMPEG_SYSTEM_LIBS "${LUNAONE_DRM_LIBRARY}")
+    endif()
+    if(LUNAONE_UDEV_LIBRARY)
+        list(APPEND LUNAONE_FFMPEG_SYSTEM_LIBS "${LUNAONE_UDEV_LIBRARY}")
+    endif()
+    if(NOT LUNAONE_DRM_LIBRARY OR NOT LUNAONE_UDEV_LIBRARY)
+        message(STATUS "libdrm or libudev missing: a static FFmpeg using V4L2 Request will not link.")
+    endif()
     target_link_libraries(lunaone_knulli PRIVATE LunaONE::Stream opus CURL::libcurl PkgConfig::LUNAONE_KNULLI
         "${LUNAONE_FFMPEG_PREFIX}/lib/libavcodec.a" "${LUNAONE_FFMPEG_PREFIX}/lib/libswscale.a"
-        "${LUNAONE_FFMPEG_PREFIX}/lib/libavutil.a" m dl Threads::Threads)
+        "${LUNAONE_FFMPEG_PREFIX}/lib/libavutil.a" ${LUNAONE_FFMPEG_SYSTEM_LIBS} m dl Threads::Threads)
 endif()
 
 if(LUNACORE_BUILD_FREEBSD_APP)

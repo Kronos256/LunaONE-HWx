@@ -120,6 +120,9 @@ class SceneHost
     // The interface larger on a small screen (an iPhone, a handheld): the
     // whole layout, as far as the screen's height allows, then the text.
     virtual float InterfaceScale() { return 1; }
+    // The player offers the hardware/software decoder choice (KNULLI, which
+    // may run on an RK3566 with V4L2 Request decoding).
+    virtual bool DecoderChoice() { return false; }
     // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
     // device has its own (a handheld without sticks).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }

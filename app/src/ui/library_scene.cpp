@@ -1380,7 +1380,8 @@ void LibraryScene::SubmitSearch()
 
 std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
 {
-    return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
+    return PlaybackChoices(preferences, host_.DecoderChoice(), false, !host_.TouchScreen(), host_.TouchControls(),
+                           host_.KeyboardInGame(),
                            true, host_.LowLatencyChoice(), host_.DeblockingChoice(), host_.MouseInGame());
 }
 

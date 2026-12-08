@@ -251,6 +251,9 @@ class Handheld final : public lunanx::ui::SceneHost
     // A software decoder, and a small 4:3 screen: the interface 20 % larger.
     bool DeblockingChoice() override { return true; }
     float InterfaceScale() override { return 1.2f; }
+    // The RK3566 has the Hantro VPU: V4L2 Request decoding when the FFmpeg
+    // build has it, software on the H700.
+    bool DecoderChoice() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.
