@@ -38,10 +38,14 @@ FFmpeg 9.0 still does not carry the V4L2 Request integration upstream: ROCKNIX a
 Three levels are possible:
 
 1. **Implemented and default (one CPU copy).** Hardware decode produces `AV_PIX_FMT_DRM_PRIME` NV12 frames. `av_hwframe_transfer_data` maps the V4L2 capture buffer and copies it into a normal NV12 frame; `SDL_UpdateNVTexture` uploads that to an NV12 texture. The CPU never decodes, but it does copy the picture once. On the RK3566 this copy costs about 12 ms per 720p frame, some 70 % of one core, because the VPU's capture buffer is uncached memory.
-2. **Implemented, opt-in (`LUNAONE_HWDEC_ZEROCOPY=1`).** The DRM PRIME frame is kept in the VPU's buffer and its dmabuf is imported into the GPU instead of being read by the CPU. Keeping a reference to the frame (`av_frame_ref`) holds the dmabuf alive for the VPU's capture buffer. On this chip the buffer is linear `DRM_FORMAT_NV12`, so the modifier is linear. `app/knulli/player.cpp` (`DmaBufImporter`) imports it with `EGL_EXT_image_dma_buf_import` (`EGL_LINUX_DMA_BUF_EXT`, plane 0/1 FD, offset, pitch, and `EGL_DMA_BUF_PLANE0_MODIFIER_LO/HI_EXT` when `EGL_EXT_image_dma_buf_import_modifiers` is present), attaches it to an `SDL_PIXELFORMAT_EXTERNAL_OES` texture with `SDL_GL_BindTexture` and `glEGLImageTargetTexture2DOES`, and renders with a source rectangle that crops the coded size to the codec's visible size (the VPU pads 1080p to 1088 lines). The EGLImage is created and destroyed for every picture, so a recycled capture buffer can never be sampled through a stale image. When the renderer is not `opengles2`, when a needed extension is missing, or when the first import fails, zero-copy is turned off for the rest of the game and the frames are copied as in item 1. **Measured on the RGB30: `luna-decode` falls from ~71 % to ~4 % of one core, `copy_ms` and `upload_ms` go to 0, and playback holds 59.4 fps at 720p60.**
+2. **Implemented and default (`LUNAONE_HWDEC_ZEROCOPY=0` disables it).** The DRM PRIME frame is kept in the VPU's buffer and its dmabuf is imported into the GPU instead of being read by the CPU. Keeping a reference to the frame (`av_frame_ref`) holds the dmabuf alive for the VPU's capture buffer. On this chip the buffer is linear `DRM_FORMAT_NV12`, so the modifier is linear. `app/knulli/player.cpp` (`DmaBufImporter`) imports it with `EGL_EXT_image_dma_buf_import` (`EGL_LINUX_DMA_BUF_EXT`, plane 0/1 FD, offset, pitch, and `EGL_DMA_BUF_PLANE0_MODIFIER_LO/HI_EXT` when `EGL_EXT_image_dma_buf_import_modifiers` is present), attaches it to an `SDL_PIXELFORMAT_EXTERNAL_OES` texture with `SDL_GL_BindTexture` and `glEGLImageTargetTexture2DOES`, and renders with a source rectangle that crops the coded size to the codec's visible size (the VPU pads 1080p to 1088 lines). The EGLImage is created and destroyed for every picture, so a recycled capture buffer can never be sampled through a stale image. When the renderer is not `opengles2`, when a needed extension is missing, or when the first import fails, zero-copy is turned off for the rest of the game and the frames are copied as in item 1. **Measured on the RGB30: `luna-decode` falls from ~71 % to ~4 % of one core, `copy_ms` and `upload_ms` go to 0, and playback holds 59.4 fps at 720p60.**
 3. **Not implemented (Wayland `linux-dmabuf` scanout).** Handing the dmabuf straight to kwin as a `wl_buffer` for VOP2 plane scanout would remove even the GPU colour conversion, but it needs `wl_subcompositor`/`zwp_linux_dmabuf_v1` plumbing and only helps when nothing is drawn over the video. Left for later.
 
-The default path stays deliberately conservative: one static FFmpeg for both the H700 and the RK3566, with the hardware decoder only when the device provides it. Zero-copy is off by default until its colours are checked against the NV12 path.
+The default path stays deliberately conservative: one static FFmpeg for both the H700 and the RK3566, with the hardware decoder only when the device provides it.
+
+### Colour space of the import
+
+SDL's GLES2 NV12 shader converts with the **BT.601** matrix on the limited (video) range. Mali's external sampler does not default to that, so an imported dma-buf came out with a visible colour shift. `DmaBufImporter` now passes `EGL_YUV_COLOR_SPACE_HINT_EXT = EGL_ITU_REC601_EXT` and `EGL_SAMPLE_RANGE_HINT_EXT = EGL_YUV_NARROW_RANGE_EXT` to `eglCreateImageKHR` so the import matches the copy path exactly. `build/colortest.c` renders one decoded frame both ways into a hidden GLES2 window and compares the readback with the values expected from the NV12 planes: the default import differs from SDL's NV12 by a mean of **7.23** per channel, the hinted import by **0.01**.
 
 ## 5. How to verify the decoder actually in use
 
@@ -109,9 +113,9 @@ With the frontend stopped, zero-copy holds **59.4 fps** at 720p60 with almost no
 To force one path while testing, start the game with:
 
 ```sh
-LUNAONE_HWDEC=off ./LunaONE.sh                   # software
-LUNAONE_HWDEC=v4l2request ./LunaONE.sh           # hardware, or a logged fallback
-LUNAONE_HWDEC_ZEROCOPY=1 LUNAONE_HWDEC=v4l2request ./LunaONE.sh  # hardware, dma-buf import
+LUNAONE_HWDEC=off ./LunaONE.sh                       # software
+LUNAONE_HWDEC=v4l2request ./LunaONE.sh               # hardware, dma-buf import (default)
+LUNAONE_HWDEC_ZEROCOPY=0 LUNAONE_HWDEC=v4l2request ./LunaONE.sh  # hardware, CPU copy
 ```
 
 The two runs should show the same picture; the hardware one keeps the RK3566 CPU mostly idle while software decoding shows several cores busy (`top`, or the game's technical overlay). `stream_metrics` carries `zero_copy=1` while the dma-buf import is in use; `hwdec_zerocopy` records `enabled`, or `attach_failed falling_back` when the import failed and the copy took over.
