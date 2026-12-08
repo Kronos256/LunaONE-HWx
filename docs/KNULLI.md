@@ -50,7 +50,7 @@ On mainline Linux, as ROCKNIX runs it, the RK3566 exposes its Hantro VPU through
 
 The hardware decoder ignores the deblocking filter and low latency switches, which tune the software decoder only. If the stream is larger than 1080p or uses a profile the Hantro cannot take, LunaONE logs the failure and switches to software for the rest of the game.
 
-The journal (`lunaone/data/runtime.log`) records what happened: `decoder_request`, `video_device`, `media_devices`, `ffmpeg_info` (the V4L2 media driver FFmpeg picked), `decoder` with `backend=v4l2request` or `backend=software`, and `stream_metrics` with the backend and the decoded picture count. See [HWDEC.md](HWDEC.md) for the kernel and FFmpeg details and the verification commands.
+The journal (`lunaone/data/runtime.log`) records what happened: `decoder_request`, `video_device`, `media_devices`, `ffmpeg_info` (the V4L2 media driver FFmpeg picked), `decoder` with `backend=v4l2request` or `backend=software`, `hwdec_unavailable` or `hwdec_fallback` when the hardware was not used, and `stream_metrics` with the backend and the decoded picture count. See [HWDEC.md](HWDEC.md) for the kernel and FFmpeg details and the verification commands.
 
 ## When something goes wrong
 
