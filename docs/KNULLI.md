@@ -100,6 +100,8 @@ The archive is built natively on Debian 12 arm64: glibc 2.36, GCC 12, and the SD
    cmake --build build-knulli
    ```
 
+   On ROCKNIX, whose FFmpeg 9.0 is already built with the V4L2 Request decoder, `-DLUNAONE_FFMPEG_SHARED=ON` links the handheld's `libavcodec`, `libswscale` and `libavutil` instead of the static archive: nothing to build, but the binary only runs where those libraries are installed.
+
 4. Pack the archive. It holds `LunaONE.sh`, plus a `lunaone` folder with:
    - the stripped `LunaONE` program;
    - `LunaONE.png`;
