@@ -71,6 +71,17 @@ In `lunaone/data/runtime.log`:
 
 So the verification is: `ffmpeg_info Using V4L2 media driver`, then `stream_metrics backend=v4l2request decoded>0`, with no `hwdec_fallback` and no `hwdec_unavailable hwaccel_init_failed`. If `backend=v4l2request` appears but `decoded` stays at zero, the stream is not reaching the decoder; check `v4l2-ctl --list-formats-out` and the `hantro` messages.
 
+### Measured on the RGB30
+
+ROCKNIX 20261206 (kernel 7.3.5), 720p60 H.264 streams in a 1280 × 720 window on the 720 × 1280 panel. `stream_metrics` is written every 10 seconds while the game runs, so two consecutive lines give the rates:
+
+- **Goat Simulator 3**, 5.1 Mbps: `decoder backend=v4l2request pix_fmt=drm_prime`, then `shown` 575, 559 and 580 against `decoded` 576, 561 and 581. That is 56 to 58 pictures presented and decoded per second: the VPU fed the screen at the stream's rate;
+- **Bowling chaotique**, 1 to 2 Mbps: same backend, 53 to 59 pictures per second;
+- `ffmpeg_info Using V4L2 media driver hantro-vpu (7.3.5) for S264` came before the first frame in both cases, and no `hwdec_*` line appeared.
+
+One earlier session presented about 36 fps (`shown` 355 for `decoded` 595 in 10 s) with the hardware decoder, and the same 36 fps with `LUNAONE_HWDEC=off`. The cap was therefore not in the decoder; replaying the same game later reached 53 to 59 fps, so it did not come back.
+
+
 To force one path while testing, start the game with:
 
 ```sh
