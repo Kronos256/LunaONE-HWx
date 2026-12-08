@@ -110,6 +110,20 @@ kill -CONT "$ES"                                               # resume it
 With the frontend stopped, zero-copy holds **59.4 fps** at 720p60 with almost no dropped frames. `36 ≈ 59.94 × 3/5`: EmulationStation's animated UI is a second compositor client competing with kwin for the display, and whichever path LunaONE uses it can only get three of every five vblanks. It is not the VPU (decoded stays at 60/s) and not the copy (the cap is there with and without it). The earlier session saw the same 36 fps with `LUNAONE_HWDEC=off`, which fits: it is the compositor, not the decoder. Leaving the frontend running is the normal handheld case, so this is a ROCKNIX/KNULLI-side limitation to note, not a LunaONE bug.
 
 
+#### 1080p60
+
+`build/hdbench.c` decodes local files through `v4l2request` and times the copy:
+
+| File | VPU decode-only | copy per frame | with the copy |
+| --- | --- | --- | --- |
+| 720p60 | 235.8 fps | 9.92 ms | 70.6 fps |
+| 1080p60 (10 s) | 120.5 fps | 22.21 ms | 32.8 fps |
+| 1080p60 (BBB, 30 s) | 327.6 fps | 23.98 ms | 37.0 fps |
+
+The Hantro decodes 1080p60 comfortably (120–327 fps); the CPU copy — 22–24 ms at 1080p, because the dma-buf is uncached — is what caps the copy path at ~33–37 fps. Zero-copy removes it, so 1080p60 depends on the dma-buf import, not on the decoder.
+
+The whole LunaONE process averages **36.8 % of one core (0.37 cores)** at 720p60 with zero-copy and the frontend paused (main threads ~12 % + ~10 %, PulseAudio ~7 %, `luna-decode` 4 %, `mali-cmar-backe` 3.8 %), against ~71 % on `luna-decode` alone for the copy.
+
 To force one path while testing, start the game with:
 
 ```sh
@@ -123,7 +137,8 @@ The two runs should show the same picture; the hardware one keeps the RK3566 CPU
 ## Implementation map
 
 - `app/knulli/player.cpp`: chooses the decoder (`settings.decoder`, `LUNAONE_HWDEC`), opens `v4l2request` through `av_hwdevice_find_type_by_name`, transfers DRM PRIME NV12 frames (or imports them with `LUNAONE_HWDEC_ZEROCOPY`), renders NV12 with `SDL_UpdateNVTexture` or the dma-buf with an external OES texture, verifies the first frame really came from the VPU, falls back to software on failure, and logs the device nodes, FFmpeg messages and the backend. `DmaBufImporter` holds the EGL/GLES entry points it needs, so the file still builds without EGL headers.
-- `app/knulli/main.cpp`: offers the **Décodage vidéo** setting on KNULLI.
+- `app/knulli/main.cpp`: offers the **Décodage vidéo** and **Import direct (zéro copie)** settings on KNULLI.
+- `app/src/core/playback_preferences.*`: the `zero_copy` preference (default on) and its Settings row.
 - `app/src/ui/library_scene.*`: the per-player setting row.
 - `CMakeLists.txt`: links `libdrm` and `libudev` when they are present (required by the static FFmpeg with V4L2 Request).
 - `scripts/build_ffmpeg_knulli.sh`: reproducible FFmpeg 9.0 + ROCKNIX v4l2-request build.
