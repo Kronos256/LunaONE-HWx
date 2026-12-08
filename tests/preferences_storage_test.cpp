@@ -95,17 +95,46 @@ int main()
     assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().text_size == 120);
     loaded.text_size = 100;
     assert(SavePlaybackPreferences(loaded));
-    // The KNULLI decoder's options, off by default, are kept after the text size.
-    assert(!loaded.deblocking && !loaded.low_delay);
-    loaded.deblocking = true;
-    assert(SavePlaybackPreferences(loaded));
-    loaded = LoadPlaybackPreferences();
-    assert(loaded.deblocking && !loaded.low_delay && loaded.text_size == 100);
-    loaded.low_delay = true;
-    assert(SavePlaybackPreferences(loaded));
-    loaded = LoadPlaybackPreferences();
+    // The video optimization, on by default since V1.5, kept after the text size.
     assert(loaded.deblocking && loaded.low_delay);
+    loaded.deblocking = false;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(!loaded.deblocking && loaded.low_delay && loaded.text_size == 100);
+    loaded.low_delay = false;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(!loaded.deblocking && !loaded.low_delay);
+    // A file from V1.4 or before (no mark after the keyboard mode) had both off
+    // by default: they come on.
+    {
+        std::ifstream in(directory / "playback_preferences.txt");
+        std::string first, second;
+        std::getline(in, first);
+        std::getline(in, second);
+        in.close();
+        const auto suffix = std::string(" 1 100 100");
+        assert(second.size() > suffix.size() && second.ends_with(suffix));
+        std::ofstream out(directory / "playback_preferences.txt");
+        out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
+    }
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.deblocking && loaded.low_delay && loaded.text_size == 100 && loaded.mouse_sensitivity == 100);
+    // Turned off again, they stay off.
     loaded.deblocking = loaded.low_delay = false;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(!loaded.deblocking && !loaded.low_delay);
+    // The sensitivities, 100 % unless changed, kept last.
+    assert(loaded.mouse_sensitivity == 100 && loaded.stick_sensitivity == 100);
+    loaded.mouse_sensitivity = 25;
+    loaded.stick_sensitivity = 175;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.mouse_sensitivity == 25 && loaded.stick_sensitivity == 175 && !loaded.deblocking);
+    loaded.mouse_sensitivity = 60;
+    assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().mouse_sensitivity == 25);
+    loaded.mouse_sensitivity = loaded.stick_sensitivity = 100;
     assert(SavePlaybackPreferences(loaded));
     // The keyboard mode: Automatic by default, each choice kept.
     assert(loaded.keyboard_mode == KeyboardMode::Automatic);

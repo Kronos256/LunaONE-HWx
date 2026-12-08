@@ -487,10 +487,11 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_app_lunacore_android_MainActivity_n
 }
 
 // The settings rows Android honours: the decoder from Android 10, the touch
-// controller on a touch screen, and the text size.
+// controller on a touch screen, the text size and the low latency mode. No
+// deblocking row: MediaCodec always applies the filter.
 std::vector<lunanx::PlaybackChoice> AndroidChoices(const lunanx::PlaybackPreferences& preferences, bool can_choose_decoder)
 {
-    return lunanx::PlaybackChoices(preferences, can_choose_decoder, false, false, TouchScreen(), true, true);
+    return lunanx::PlaybackChoices(preferences, can_choose_decoder, false, false, TouchScreen(), true, true, true, false);
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_MainActivity_nativePlaybackChoices(JNIEnv* env, jclass, jboolean can_choose_decoder)

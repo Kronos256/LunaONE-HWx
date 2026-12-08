@@ -150,6 +150,15 @@ class Host final : public lunanx::ui::SceneHost
         return status;
     }
     bool TouchScreen() override { return true; }
+    // A keyboard plays in the game; a mouse does not.
+    bool MouseInGame() override { return false; }
+    // The deblocking filter as a GPU pass after the hardware decoder.
+    bool DeblockingChoice() override { return true; }
+    // The iPhone's text 20 % larger; an iPad's screen is large enough.
+    float InterfaceScale() override
+    {
+        return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? 1.2f : 1.f;
+    }
 
   private:
     __weak LunaSceneController* controller_;

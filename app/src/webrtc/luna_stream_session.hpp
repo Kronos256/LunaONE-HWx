@@ -180,6 +180,8 @@ class LunaStreamSession
     bool dpad_arrows_logged_ = false;
     std::uint32_t held_buttons_ = 0;
     int motion_dx_ = 0, motion_dy_ = 0;
+    // What the mouse sensitivity left of a pixel, for the next movement.
+    double mouse_rest_x_ = 0, mouse_rest_y_ = 0;
     double motion_x_ = 0, motion_y_ = 0;
     bool motion_pending_ = false;
     std::atomic<bool> input_open_ {false};

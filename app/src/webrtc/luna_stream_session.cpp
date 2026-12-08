@@ -433,7 +433,8 @@ void LunaStreamSession::UpdateGamepad()
     // While the on-screen keyboard types, the controller stays out of the game.
     const auto held = keyboard_capture_ ? input::GamepadState {} : controller_pad_;
     const auto controller = input::ApplyControllerOptions(
-        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick});
+        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick,
+               preferences_.stick_sensitivity});
     // The keyboard and the mouse together make one more controller.
     auto keyboard = keyboard_pad_.State();
     // Steam, DS4Windows or a controller's keyboard mode can send the D-pad as
@@ -550,20 +551,29 @@ void LunaStreamSession::SendMouseButton(int button, bool down)
 
 void LunaStreamSession::SendMouseMotion(int dx, int dy, double x_percent, double y_percent)
 {
+    // The mouse sensitivity applies to its movements (a captured mouse, the
+    // right stick), the fractions kept for the next one; the pointer's place
+    // stays where the pointer is.
+    const auto scaled = [percent = preferences_.mouse_sensitivity](int delta, double& rest) {
+        rest += delta * percent / 100.0;
+        const double whole = std::trunc(rest);
+        rest -= whole;
+        return static_cast<int>(whole);
+    };
     if (keyboard_as_controller_.load())
     {
         if (!mouse_engaged_.load())
             return;
         std::lock_guard lock(mutex_);
-        mouse_dx_ += dx;
-        mouse_dy_ += dy;
+        mouse_dx_ += scaled(dx, mouse_rest_x_);
+        mouse_dy_ += scaled(dy, mouse_rest_y_);
         return;
     }
     if (!input_open_.load())
         return;
     std::lock_guard lock(mutex_);
-    motion_dx_ += dx;
-    motion_dy_ += dy;
+    motion_dx_ += scaled(dx, mouse_rest_x_);
+    motion_dy_ += scaled(dy, mouse_rest_y_);
     motion_x_ = x_percent;
     motion_y_ = y_percent;
     motion_pending_ = true;

@@ -43,6 +43,14 @@ open build/ipados/LunaONE.xcodeproj
 
 Run the `LunaONE-iOS` scheme on the iPhone: the watch app installs with it on the paired watch. Its bundle ID is the iPhone app's followed by `.watchkitapp`. Open LunaONE on the watch, then start a game on the iPhone.
 
+## Video optimization and sensitivity (V1.5)
+
+**Settings › Advanced settings › Video optimization** has two switches, both on by default:
+- **Deblocking filter**: the video chip always applies H.264's own filter. This setting adds a pass on the GPU (Metal), which turns the small steps left at the edges of flat 8 × 8 blocks into ramps and leaves real edges and textures alone. The picture is then drawn by Metal instead of AVFoundation. If Metal keeps failing, LunaONE goes back to AVFoundation for the rest of the game (`metal_fallback` in the journal).
+- **Low latency mode**: VideoToolbox decodes in real time.
+
+**Settings › Controller › Stick sensitivity** scales the sticks sent to the game, the on-screen controller's included, from 25 % to 200 %. On iPhone, the interface is 20 % larger.
+
 ## Updates
 
 **Check for updates** tells whether GitHub has a newer version. An iPhone or iPad app must be signed again for each device, so LunaONE cannot install it itself: download the new IPA from GitHub and install it with AltStore or Sideloadly.

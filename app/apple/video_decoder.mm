@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "video_decoder.hpp"
+#include "core/playback_preferences.hpp"
 #include "core/runtime_journal.hpp"
 
 #include <algorithm>
@@ -160,7 +161,11 @@ bool VideoDecoder::CreateSession(bool hardware, bool require_hardware)
         return false;
     session_ = session;
 
-    VTSessionSetProperty(session_, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
+    // Settings › Advanced settings › Low latency mode, on by default: the
+    // decoder works in real time. The hardware decoder always applies the
+    // deblocking filter.
+    const bool low_delay = lunanx::LoadPlaybackPreferences().low_delay;
+    VTSessionSetProperty(session_, kVTDecompressionPropertyKey_RealTime, low_delay ? kCFBooleanTrue : kCFBooleanFalse);
     hardware_.store(false);
     CFTypeRef used = nullptr;
     if (VTSessionCopyProperty(session_, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,

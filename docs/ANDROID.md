@@ -79,3 +79,9 @@ Since V1.0, **Settings › About › Install version …** downloads the new APK
 ### Virtual gamepad and system bars (V1.1)
 
 On a phone or tablet, the virtual gamepad has the editor of the iPhone: hold its show/hide button to move, resize or hide each control and to change the size (20 % to 140 %) and opacity of the whole gamepad. Tablets (smallest width 600 dp or more) keep thumb-sized controls. The status bar and the navigation buttons stay hidden on every screen, not only in game; a swipe from the edge shows them for a moment over the app.
+
+### Low latency mode and sensitivity (V1.5)
+
+**Settings › Advanced settings › Video optimization › Low latency mode** is on by default. It asks MediaCodec for low-latency decoding (Android 11's `low-latency` key, and the Qualcomm, Amlogic, Exynos, MediaTek and HiSilicon vendor keys). If the decoder refuses the request, it is configured again without these keys. Turn the mode off there if a TV shows a broken picture. Android's hardware decoders always apply their deblocking filter, so Android has no row for it.
+
+**Settings › Controller › Stick sensitivity** and **Mouse sensitivity** go from 25 % to 200 % (100 % by default).

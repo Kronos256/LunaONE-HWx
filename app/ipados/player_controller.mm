@@ -3,6 +3,7 @@
 #include "player_controller.hpp"
 #include "audio_output.hpp"
 #include "core/runtime_journal.hpp"
+#include "metal_video_renderer.hpp"
 #include "playback_support.hpp"
 #include "video_decoder.hpp"
 #include "stream/DecodeQueuePolicy.hpp"
@@ -177,6 +178,10 @@ struct Playback
     lunanx::luna::Game _game;
     std::shared_ptr<Playback> _playback;
     AVSampleBufferDisplayLayer* _videoLayer;
+    // The deblocking filter on: the picture drawn by Metal over the layer
+    // above, which takes over if Metal keeps failing.
+    std::unique_ptr<lunaone::apple::MetalVideoRenderer> _metal;
+    int _metalFailures;
     CADisplayLink* _displayLink;
     UIStackView* _statusPanel;
     UIImageView* _launchLogo;
@@ -238,6 +243,12 @@ struct Playback
     _videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
     _videoLayer.backgroundColor = UIColor.blackColor.CGColor;
     [surface.layer addSublayer:_videoLayer];
+    if (lunanx::LoadPlaybackPreferences().deblocking)
+        if ((_metal = lunaone::apple::MetalVideoRenderer::Create({0.0f, 0.0f, true})))
+        {
+            _metal->Layer().contentsScale = UIScreen.mainScreen.scale;
+            [surface.layer addSublayer:_metal->Layer()];
+        }
     [self.view addSubview:surface];
 
 
@@ -386,6 +397,12 @@ struct Playback
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _videoLayer.frame = self.view.bounds;
+    if (_metal)
+    {
+        _metal->Layer().frame = self.view.bounds;
+        if (auto* screen = self.view.window.windowScene.screen)
+            _metal->Layer().contentsScale = screen.scale;
+    }
     [CATransaction commit];
 }
 
@@ -571,7 +588,21 @@ struct Playback
         return;
     if (auto image = _playback->video.TakeFrame())
     {
-        if (!lunaone::apple::Present(_videoLayer, image))
+        bool shown = false;
+        if (_metal)
+        {
+            shown = _metal->Render(image);
+            _metalFailures = shown ? 0 : _metalFailures + 1;
+            if (_metalFailures >= 10)
+            {
+                lunanx::LogRuntimeEvent("ipados", "metal_fallback", "renders_failed=10");
+                [_metal->Layer() removeFromSuperlayer];
+                _metal.reset();
+            }
+        }
+        if (!_metal)
+            shown = lunaone::apple::Present(_videoLayer, image);
+        if (!shown)
             ++_rejected;
         else
         {

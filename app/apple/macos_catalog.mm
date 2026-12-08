@@ -50,11 +50,12 @@ const char* const kSections[] = {"Top 10", "Reprendre", "Tous les jeux", "Luna P
 
 NSString* Text(const std::string& text) { return [NSString stringWithUTF8String:text.c_str()] ?: @""; }
 NSString* Label(const char* source) { return Text(lunanx::Tr(source)); }
-// The settings rows the Mac honours: decoder, picture filter, full screen and
-// text size; no touch controller.
+// The settings rows the Mac honours: decoder, picture filter, full screen,
+// text size, low latency and the deblocking filter (a GPU pass after the
+// decoder); no touch controller.
 std::vector<lunanx::PlaybackChoice> MacChoices(const lunanx::PlaybackPreferences& preferences)
 {
-    return lunanx::PlaybackChoices(preferences, true, true, true, false, true, true);
+    return lunanx::PlaybackChoices(preferences, true, true, true, false, true, true, true, true);
 }
 
 NSColor* Argb(std::uint32_t argb)

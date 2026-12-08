@@ -25,6 +25,7 @@ KNULLI from 2024 on is needed: the program asks for glibc 2.36 or later.
 | Library | MENU, or SELECT + START held for one second: back to KNULLI |
 | Sign-in | Choose the country, then **Create a code**. Scan the QR code with a phone and confirm the code on Amazon's page. |
 | Launch screen | B cancels |
+| Game | SELECT + START pressed together: technical info (FPS, bitrate, connection, battery) on or off |
 | Game | MENU, or SELECT + START held for one second: back to the library |
 
 The handheld has no sticks. **Settings › Controller › D-pad as left stick** makes the D-pad push the game's left stick, diagonals included.
@@ -33,11 +34,11 @@ Since V1.4, a USB keyboard and mouse plugged into the handheld also play in game
 
 On its first start, LunaONE chooses the **Low** quality profile: Baseline, 720p, 30 frames a second, 5 Mbit/s. That stream is the lightest for the H700 to decode. **Settings › Quality profile** can change it.
 
-**Settings › Advanced settings › Video optimization** has two switches, both off at first:
+**Settings › Advanced settings › Video optimization** has two switches, both **on by default** since V1.5:
 - **Deblocking filter** reduces visual compression artifacts: the blocks that can stay on the picture, even when nothing moves.
 - **Low latency mode** decodes each picture as soon as it arrives.
 
-Try them if the picture shows blocks or does not feel smooth: on some handhelds they make it cleaner and smoother, on others the deblocking filter costs too much. Thanks to **Kronos256**, who found this combination on a ROCKNIX RGB30 (RK3566) and suggested these settings.
+On most handhelds they make the picture cleaner and smoother. If the game stutters, turn the deblocking filter off first in **Settings › Advanced settings**: it is the one that costs the most. Settings saved by V1.4 or before switch to the new defaults once. Thanks to **Kronos256**, who found this combination on a ROCKNIX RGB30 (RK3566) and suggested these settings.
 
 ## When something goes wrong
 

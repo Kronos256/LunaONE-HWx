@@ -187,7 +187,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         const auto preferences = lunanx::LoadPlaybackPreferences();
         const auto filter = lunanx::PictureFilter(preferences.filter);
         // LunaNX picture path. AVFoundation shows the picture when Metal is unavailable.
-        auto metal = MetalVideoRenderer::Create({filter.denoise, filter.sharpen});
+        auto metal = MetalVideoRenderer::Create({filter.denoise, filter.sharpen, preferences.deblocking});
         auto* renderer = metal.get();
         auto layer = [[AVSampleBufferDisplayLayer alloc] init];
         layer.videoGravity = AVLayerVideoGravityResizeAspect;

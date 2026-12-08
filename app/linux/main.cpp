@@ -252,6 +252,8 @@ class Desktop final : public lunanx::ui::SceneHost
     // A touch screen: the settings offer the on-screen controller, which the
     // player shows over the game.
     bool TouchControls() override { return lunaone::linux_desktop::HasTouchScreen(); }
+    // FFmpeg decodes in software: it can skip the deblocking filter.
+    bool DeblockingChoice() override { return true; }
 
     void SetFullscreen(bool fullscreen) override
     {

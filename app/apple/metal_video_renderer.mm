@@ -79,6 +79,51 @@ fragment float4 video_fragment(Varyings in [[stage_in]],
     const float3x3 yuv_to_rgb = float3x3(u.column0.xyz, u.column1.xyz, u.column2.xyz);
     return float4(clamp(yuv_to_rgb * yuv, 0.0, 1.0), 1.0);
 }
+
+// The deblocking filter: a pass over the luma plane, at its own size, before
+// the picture above. Across each edge of the 8 x 8 grid of the H.264
+// transform, a small step between two flat sides is a compression block, not
+// a detail of the picture: it becomes a ramp over the two pixels on each
+// side. Textured sides and large steps (real edges) are left alone.
+float deblock_offset(texture2d<float> luma, int2 p, int2 axis, int position, int2 size)
+{
+    const int phase = position & 7;
+    // The edge lies between the pixel at `edge - 1` and the one at `edge`.
+    int edge;
+    if (phase >= 6)
+        edge = position - phase + 8;
+    else if (phase <= 1)
+        edge = position - phase;
+    else
+        return 0.0;
+    const int limit = axis.x != 0 ? size.x : size.y;
+    if (edge <= 1 || edge >= limit - 1)
+        return 0.0;
+    const int2 start = p - axis * (position - edge);
+    const float p1 = luma.read(uint2(clamp(start - axis * 2, int2(0), size - 1))).r;
+    const float p0 = luma.read(uint2(clamp(start - axis, int2(0), size - 1))).r;
+    const float q0 = luma.read(uint2(clamp(start, int2(0), size - 1))).r;
+    const float q1 = luma.read(uint2(clamp(start + axis, int2(0), size - 1))).r;
+    const float step = q0 - p0;
+    const float flat = max(abs(p1 - p0), abs(q1 - q0));
+    const float weight = (1.0 - smoothstep(0.035, 0.07, abs(step))) * (1.0 - smoothstep(0.008, 0.02, flat));
+    if (weight <= 0.0)
+        return 0.0;
+    // p1, p0 | q0, q1 become a ramp: +1/8, +3/8 | -3/8, -1/8 of the step.
+    const int index = position - edge;
+    const float share = index == -2 ? 0.125 : index == -1 ? 0.375 : index == 0 ? -0.375 : -0.125;
+    return step * share * weight;
+}
+
+fragment float4 deblock_fragment(Varyings in [[stage_in]], texture2d<float> luma [[texture(0)]])
+{
+    const int2 size = int2(luma.get_width(), luma.get_height());
+    const int2 p = clamp(int2(in.position.xy), int2(0), size - 1);
+    const float value = luma.read(uint2(p)).r;
+    const float result = value + deblock_offset(luma, p, int2(1, 0), p.x, size) +
+                         deblock_offset(luma, p, int2(0, 1), p.y, size);
+    return float4(clamp(result, 0.0, 1.0), 0.0, 0.0, 1.0);
+}
 )";
 
 struct Uniforms
@@ -117,6 +162,9 @@ struct MetalVideoRenderer::State
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     id<MTLRenderPipelineState> pipeline;
+    // The deblocking pass and the luma plane it writes, kept between pictures.
+    id<MTLRenderPipelineState> deblock;
+    id<MTLTexture> deblocked;
     CAMetalLayer* layer;
     CVMetalTextureCacheRef cache = nullptr;
     Filter filter {};
@@ -157,6 +205,18 @@ std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter)
         descriptor.fragmentFunction = [library newFunctionWithName:@"video_fragment"];
         descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
         state->pipeline = [state->device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        if (filter.deblock)
+        {
+            auto pass = [[MTLRenderPipelineDescriptor alloc] init];
+            pass.vertexFunction = descriptor.vertexFunction;
+            pass.fragmentFunction = [library newFunctionWithName:@"deblock_fragment"];
+            pass.colorAttachments[0].pixelFormat = MTLPixelFormatR8Unorm;
+            state->deblock = [state->device newRenderPipelineStateWithDescriptor:pass error:&error];
+            // Without it, the picture is shown as the decoder made it.
+            if (!state->deblock)
+                lunanx::LogRuntimeEvent("apple", "deblock_unavailable",
+                    std::string(error.localizedDescription.UTF8String ?: "?"));
+        }
         if (!state->queue || !state->pipeline ||
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nullptr, state->device, nullptr, &state->cache) !=
                 kCVReturnSuccess)
@@ -186,7 +246,8 @@ std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter)
         state->layer = layer;
         lunanx::LogRuntimeEvent("apple", "picture_renderer",
             "metal device=" + std::string(state->device.name.UTF8String ?: "?") +
-            " denoise=" + std::to_string(filter.denoise) + " sharpen=" + std::to_string(filter.sharpen));
+            " denoise=" + std::to_string(filter.denoise) + " sharpen=" + std::to_string(filter.sharpen) +
+            " deblock=" + (state->deblock ? "1" : "0"));
         return std::unique_ptr<MetalVideoRenderer>(new MetalVideoRenderer(std::move(state)));
     }
 }
@@ -260,6 +321,34 @@ bool MetalVideoRenderer::Render(CVPixelBufferRef image)
         pass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
 
         id<MTLCommandBuffer> commands = [state.queue commandBuffer];
+        id<MTLTexture> luma_texture = CVMetalTextureGetTexture(luma);
+        if (state.deblock)
+        {
+            if (!state.deblocked || state.deblocked.width != width || state.deblocked.height != height)
+            {
+                auto description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                                      width:width
+                                                                                     height:height
+                                                                                  mipmapped:NO];
+                description.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                description.storageMode = MTLStorageModePrivate;
+                state.deblocked = [state.device newTextureWithDescriptor:description];
+            }
+            if (state.deblocked)
+            {
+                auto target = [MTLRenderPassDescriptor renderPassDescriptor];
+                target.colorAttachments[0].texture = state.deblocked;
+                target.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                target.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLRenderCommandEncoder> deblock = [commands renderCommandEncoderWithDescriptor:target];
+                [deblock setViewport:(MTLViewport){0, 0, static_cast<double>(width), static_cast<double>(height), 0, 1}];
+                [deblock setRenderPipelineState:state.deblock];
+                [deblock setFragmentTexture:luma_texture atIndex:0];
+                [deblock drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+                [deblock endEncoding];
+                luma_texture = state.deblocked;
+            }
+        }
         id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
         const double fit = std::min(size.width / static_cast<double>(width), size.height / static_cast<double>(height));
         const double shown_width = std::round(width * fit);
@@ -268,7 +357,7 @@ bool MetalVideoRenderer::Render(CVPixelBufferRef image)
                                            std::floor((size.height - shown_height) / 2),
                                            shown_width, shown_height, 0.0, 1.0}];
         [encoder setRenderPipelineState:state.pipeline];
-        [encoder setFragmentTexture:CVMetalTextureGetTexture(luma) atIndex:0];
+        [encoder setFragmentTexture:luma_texture atIndex:0];
         [encoder setFragmentTexture:CVMetalTextureGetTexture(chroma) atIndex:1];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];

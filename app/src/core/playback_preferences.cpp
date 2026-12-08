@@ -31,6 +31,10 @@ std::string Path() { return AppHomePath() + "/playback_preferences.txt"; }
 // starts on the automatic quality: Luna adapts the stream to what it measures,
 // and the user may change it afterwards in the settings.
 constexpr int kQualityDefaults = 1;
+// Written after the keyboard mode, before the sensitivities. Files without it
+// predate V1.5, where the video optimization was off (and only KNULLI had
+// its rows): they get it on, its new default.
+constexpr int kVideoTuningDefaults = 1;
 
 template<class Range, class T>
 bool Contains(const Range& values, const T& value)
@@ -96,6 +100,7 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(TouchSizes, settings.touch_size) && ValidTouchLayout(settings.touch_layout) &&
            Contains(TouchButtonOpacities, settings.touch_toggle_opacity) &&
            Contains(TouchButtonOpacities, settings.keyboard_button_opacity) && Contains(TextSizes, settings.text_size) &&
+           Contains(Sensitivities, settings.mouse_sensitivity) && Contains(Sensitivities, settings.stick_sensitivity) &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
            (settings.language.empty() || IsSupportedUiLanguage(settings.language)) &&
            (settings.market.empty() || std::ranges::any_of(markets, [&](const auto& market) {
@@ -265,14 +270,27 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the size of the text.
                         int text_size = 0;
                         if (file >> text_size && Contains(TextSizes, text_size)) extended.text_size = text_size;
-                        // Then the KNULLI decoder's deblocking filter and low latency mode.
-                        bool deblocking = false, low_delay = false;
+                        // Then the deblocking filter and the low latency mode.
+                        bool deblocking = true, low_delay = true;
                         if (file >> deblocking) extended.deblocking = deblocking;
                         if (file >> low_delay) extended.low_delay = low_delay;
                         // Then the keyboard mode.
                         int keyboard_mode = 0;
                         if (file >> keyboard_mode && keyboard_mode >= 0 && keyboard_mode <= 2)
                             extended.keyboard_mode = static_cast<KeyboardMode>(keyboard_mode);
+                        // Then the sensitivities, after the mark of the video
+                        // optimization's new default.
+                        int tuning = 0;
+                        if (file >> tuning && tuning >= kVideoTuningDefaults)
+                        {
+                            int mouse = 0, stick = 0;
+                            if (file >> mouse && Contains(Sensitivities, mouse)) extended.mouse_sensitivity = mouse;
+                            if (file >> stick && Contains(Sensitivities, stick)) extended.stick_sensitivity = stick;
+                        }
+                        else
+                        {
+                            extended.deblocking = extended.low_delay = true;
+                        }
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -304,7 +322,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.keyboard_button
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
-             << static_cast<int>(settings.keyboard_mode) << '\n';
+             << static_cast<int>(settings.keyboard_mode) << ' ' << kVideoTuningDefaults << ' '
+             << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -356,7 +375,8 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
-                                            bool keyboard_choice, bool text_size_choice, bool video_tuning_choice)
+                                            bool keyboard_choice, bool text_size_choice, bool low_latency_choice,
+                                            bool deblocking_choice, bool mouse_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -454,6 +474,8 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     toggle("Intervertir X/Y", &PlaybackPreferences::swap_xy, "Non", "Oui");
     toggle("Inverser l’axe Y du joystick gauche", &PlaybackPreferences::invert_left_y, "Non", "Oui");
     toggle("Croix directionnelle comme joystick gauche", &PlaybackPreferences::dpad_as_stick, "Non", "Oui");
+    numbers("Sensibilité des joysticks", &PlaybackPreferences::stick_sensitivity, Sensitivities, " %");
+    choices.back().note = Tr("Moins de 100 % : plus lent et plus précis ; plus de 100 % : plus rapide.");
     group("Boutons et joysticks");
     if (keyboard_choice)
     {
@@ -461,6 +483,11 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
                std::vector<KeyboardMode> {KeyboardMode::Automatic, KeyboardMode::Controller, KeyboardMode::KeyboardMouse},
                {Tr("Automatique"), Tr("Comme une manette"), Tr("Clavier et souris")});
         choices.back().note = Tr("Automatique : clavier et souris dans les jeux qui les acceptent, sinon comme une manette.");
+    }
+    if (keyboard_choice && mouse_choice)
+    {
+        numbers("Sensibilité de la souris", &PlaybackPreferences::mouse_sensitivity, Sensitivities, " %");
+        choices.back().note = Tr("Moins de 100 % : plus lent et plus précis ; plus de 100 % : plus rapide.");
     }
     group("Clavier et souris");
     if (touch_choice)
@@ -511,17 +538,23 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         std::vector<std::string>(Regions.begin(), Regions.end()), std::vector<std::string>(Regions.begin(), Regions.end()));
     numbers("Tampon audio", &PlaybackPreferences::buffer_ms, Buffers, " ms");
     toggle("Infos techniques en jeu", &PlaybackPreferences::diagnostics, "Désactivé", "Activé");
-    // The software decoder of the KNULLI handhelds, under its own heading.
-    // Kronos256 found that both make the picture cleaner and smoother on some
-    // Anbernic and RK3566 handhelds.
-    if (video_tuning_choice)
+    // Video optimization, under its own heading, on by default. Kronos256
+    // found that both make the picture cleaner and smoother on some Anbernic
+    // and RK3566 handhelds, whose decoder had them off. The deblocking filter
+    // only where the decoder can skip it.
+    const auto tuned = choices.size();
+    if (deblocking_choice)
     {
         toggle("Filtre de déblocage", &PlaybackPreferences::deblocking, "Désactivé", "Activé");
         choices.back().note = Tr("Réduit les artefacts visuels de compression.");
+    }
+    if (low_latency_choice)
+    {
         toggle("Mode faible latence", &PlaybackPreferences::low_delay, "Désactivé", "Activé");
         choices.back().note = Tr("Active le mode de faible latence.");
-        for (auto row = choices.end() - 2; row != choices.end(); ++row) row->group = Tr("Optimisation vidéo");
     }
+    for (auto row = choices.begin() + static_cast<std::ptrdiff_t>(tuned); row != choices.end(); ++row)
+        row->group = Tr("Optimisation vidéo");
     return choices;
 }
 }

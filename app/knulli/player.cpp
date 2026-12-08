@@ -60,13 +60,14 @@ int EnvironmentNumber(const char* name, int fallback)
     return value && *value ? std::atoi(value) : fallback;
 }
 
-// H.264 in software on the handheld's four cores. By default the deblocking
-// filter is skipped, its cost being high on these cores, and pictures are
-// decoded on frame threads. Settings › Advanced settings › Video optimization
-// keeps the filter (no block artifacts, which build up until the next
-// keyframe without it) and turns on the low latency mode (slice threads only,
-// each picture out as soon as it is decoded). LUNAONE_DEBLOCK and
-// LUNAONE_LOW_DELAY, when set, take precedence over the settings.
+// H.264 in software on the handheld's four cores. Settings › Advanced
+// settings › Video optimization, both on by default since V1.5: the
+// deblocking filter (no block artifacts, which build up until the next
+// keyframe without it) and the low latency mode (slice threads only, each
+// picture out as soon as it is decoded). Turned off, the filter is skipped,
+// its cost being high on these cores, and pictures are decoded on frame
+// threads. LUNAONE_DEBLOCK and LUNAONE_LOW_DELAY, when set, take precedence
+// over the settings.
 class Decoder
 {
   public:
@@ -545,9 +546,12 @@ bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::G
     }
     else
     {
+        if (holding_ && !fired_) tapped_ = true;
         holding_ = false;
         fired_ = false;
     }
+    if (select && start) chord_ = true;
+    else if (!select && !start) chord_ = false;
     if (menu_pressed) return true;
     if (holding_ && !fired_ && now - held_since_ >= 1s)
     {
@@ -557,9 +561,16 @@ bool LeaveButtons::Update(SDL_GameController* controller, const lunanx::input::G
     return false;
 }
 
+bool LeaveButtons::TakeTap()
+{
+    const bool tapped = tapped_;
+    tapped_ = false;
+    return tapped;
+}
+
 void LeaveButtons::Reset()
 {
-    holding_ = menu_was_down_ = fired_ = false;
+    holding_ = menu_was_down_ = fired_ = tapped_ = chord_ = false;
 }
 
 void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::luna::Game& game)
@@ -692,8 +703,12 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                 if (!controller) controller = OpenController();
             }
         }
-        const auto state = controller ? lunaone::desktop::ReadControllerState(controller) : lunanx::input::GamepadState {};
+        auto state = controller ? lunaone::desktop::ReadControllerState(controller) : lunanx::input::GamepadState {};
         if (leave.Update(controller, state) || lunanx::input::ExitStreamChord(state)) leaving = true;
+        // SELECT + START: the technical info on or off, the game left out.
+        if (leave.TakeTap() && !launching) overlay.Toggle();
+        if (leave.Chord())
+            state.buttons &= static_cast<std::uint16_t>(~(lunanx::input::kBack | lunanx::input::kStart));
         const auto now = Clock::now();
         if (launching)
         {

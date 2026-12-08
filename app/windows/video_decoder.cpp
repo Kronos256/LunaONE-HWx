@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <codecapi.h>
+#include <oleauto.h>
+#include <strmif.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mftransform.h>
@@ -103,14 +105,39 @@ class Transform
     {
         Check(CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr, CLSCTX_INPROC_SERVER,
                                IID_PPV_ARGS(decoder_.GetAddressOf())), "Windows H.264 decoder creation");
+        // Settings › Advanced settings › Video optimization, both on by
+        // default: the low latency mode, and the deblocking filter, which the
+        // decoder's fast decode mode skips when it is turned off.
+        const auto settings = lunanx::LoadPlaybackPreferences();
         ComPtr<IMFAttributes> attributes;
         if (SUCCEEDED(decoder_->GetAttributes(attributes.GetAddressOf())))
         {
             constexpr GUID acceleration{STATIC_CODECAPI_AVDecVideoAcceleration_H264};
             attributes->SetUINT32(acceleration, FALSE);
-            if (!compatibility_)
+            if (!compatibility_ && settings.low_delay)
                 attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
         }
+        bool deblocking_skipped = false;
+        if (!settings.deblocking)
+        {
+            ComPtr<ICodecAPI> codec;
+            // IID_ICodecAPI and CODECAPI_AVDecVideoFastDecodeMode, spelled out:
+            // mingw's uuid library lacks the first.
+            constexpr GUID codec_api{0x901db4c7, 0x31ce, 0x41a2, {0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda}};
+            constexpr GUID fast_decode{0x6b529f7d, 0xd3b1, 0x49c6, {0xa9, 0x99, 0x9e, 0xc6, 0x91, 0x1b, 0xed, 0xbf}};
+            if (SUCCEEDED(decoder_->QueryInterface(codec_api, reinterpret_cast<void**>(codec.GetAddressOf()))) &&
+                codec->IsSupported(&fast_decode) == S_OK)
+            {
+                VARIANT value;
+                VariantInit(&value);
+                value.vt = VT_UI4;
+                value.ulVal = 2;  // eVideoDecodeDisableLF
+                deblocking_skipped = SUCCEEDED(codec->SetValue(&fast_decode, &value));
+            }
+        }
+        lunanx::LogRuntimeEvent("windows", "decoder_tuning",
+                                std::string("low_delay=") + (settings.low_delay && !compatibility_ ? "1" : "0") +
+                                " deblocking=" + (settings.deblocking ? "1" : deblocking_skipped ? "0" : "unsupported"));
 
         ComPtr<IMFMediaType> type;
         Check(system_.media_type(type.GetAddressOf()), "video type creation");

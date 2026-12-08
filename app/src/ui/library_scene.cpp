@@ -215,7 +215,7 @@ void LibraryScene::Label(Box box, const std::string& text, float size, std::uint
     paint.box = box;
     paint.text = text;
     paint.color = color;
-    paint.size = size * scale_ * text_scale_;
+    paint.size = size * scale_ * TextScale();
     paint.font = font;
     paint.align = align;
     paint.wrap = wrap;
@@ -250,12 +250,12 @@ void LibraryScene::Clickable(Box box, std::function<void(int)> action) { hits_.p
 
 float LibraryScene::Width(const std::string& text, float size, Font font)
 {
-    return host_.TextWidth(text, size * scale_ * text_scale_, font) / scale_;
+    return host_.TextWidth(text, size * scale_ * TextScale(), font) / scale_;
 }
 
 float LibraryScene::TextHeight(const std::string& text, float size, Font font, float width)
 {
-    return host_.TextHeight(text, size * scale_ * text_scale_, font, width * scale_) / scale_;
+    return host_.TextHeight(text, size * scale_ * TextScale(), font, width * scale_) / scale_;
 }
 
 void LibraryScene::Scrollbar(float x, float top, float height, float before, float shown, float after)
@@ -276,7 +276,14 @@ std::vector<Paint> LibraryScene::Draw(float width, float height)
     hits_.clear();
     pixel_width_ = width;
     pixel_height_ = height;
-    scale_ = std::max(0.1f, std::min(width / 1280, height / 720));
+    // The 1280 × 720 layout fills the height and stretches in width. Larger
+    // on a small screen, it narrows to as little as 1280 / zoom wide when the
+    // height leaves room (a 4:3 handheld); otherwise only the text grows (a
+    // phone, whose height is already full).
+    const float zoom = std::max(1.f, host_.InterfaceScale());
+    const float fit = std::max(0.1f, std::min(width / 1280, height / 720));
+    scale_ = std::max(0.1f, std::min(width * zoom / 1280, height / 720));
+    text_zoom_ = std::max(1.f, zoom * fit / scale_);
     width_ = width / scale_;
     offset_y_ = (height - 720 * scale_) / 2;
     offset_x_ = 0;
@@ -1374,7 +1381,7 @@ void LibraryScene::SubmitSearch()
 std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
 {
     return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
-                           true, host_.VideoTuning());
+                           true, host_.LowLatencyChoice(), host_.DeblockingChoice(), host_.MouseInGame());
 }
 
 // The settings screen, as on the Mac: categories on the left, the rows of the
@@ -1434,7 +1441,7 @@ std::vector<LibraryScene::SettingsCategory> LibraryScene::SettingsCategories()
     controller.rows.push_back({Tr("Raccourcis"), {}, 4});
     for (auto note : {TrFormat("Quitter une partie : {}", {host_.ExitShortcut(family_)}),
                       TrFormat("Clavier virtuel, menus et jeux : {}", {input::KeyboardChordName(family_)}),
-                      TrFormat("Infos techniques en jeu : {}", {input::OverlayChordName(family_)}),
+                      TrFormat("Infos techniques en jeu : {}", {host_.OverlayShortcut(family_)}),
                       TrFormat("Clavier en jeu : {} quitte la partie, {} libère la souris",
                                {"Ctrl+Alt+Shift+Q / " + Tr("Espace + Échap"), "Ctrl+Alt+Shift+Z"})})
         controller.rows.push_back({std::move(note), {}, 3});
@@ -1596,17 +1603,21 @@ void LibraryScene::DrawSettings()
     Label(At(width_ - 64 - 150, 34, 150, 46), Tr("Fermer"), 16, kText, Font::Bold, Align::Center);
     Clickable(At(width_ - 64 - 150, 34, 150, 46), [this](int) { CloseSettings(); });
 
-    // Left: the categories.
+    // Left: the categories, wider when the text is larger, up to a third of
+    // the screen.
+    float side = 300;
+    for (const auto& item : categories) side = std::max(side, 58 + Width(item.title, 18, Font::Bold) + 14);
+    side = std::min(side, std::max(300.f, width_ / 3));
     for (std::size_t i = 0; i < categories.size(); ++i)
     {
         const bool chosen = static_cast<int>(i) == settings_category_;
         const bool focused = chosen && keys && settings_column_ == 0;
         const float y = 112 + i * 62;
-        Rect(At(64, y, 300, 54), chosen ? 0x33aa88ff : 0, 14, focused ? 2 : 0, kViolet);
+        Rect(At(64, y, side, 54), chosen ? 0x33aa88ff : 0, 14, focused ? 2 : 0, kViolet);
         if (chosen) Rect(At(64, y + 14, 4, 26), kViolet, 2);
         Icon(At(84, y + 15, 24, 24), categories[i].icon, chosen ? kViolet : kText);
-        Label(At(122, y, 230, 54), categories[i].title, 18, chosen ? kText : kSecondary, chosen ? Font::Bold : Font::Regular);
-        Clickable(At(64, y, 300, 54), [this, i](int) {
+        Label(At(122, y, side - 70, 54), categories[i].title, 18, chosen ? kText : kSecondary, chosen ? Font::Bold : Font::Regular);
+        Clickable(At(64, y, side, 54), [this, i](int) {
             if (settings_category_ != static_cast<int>(i))
             {
                 settings_motion_ = 3;
@@ -1618,10 +1629,10 @@ void LibraryScene::DrawSettings()
             settings_first_ = 0;
         });
     }
-    Rect(At(392, 112, 1, 540), 0x26ffffff);
+    Rect(At(64 + side + 28, 112, 1, 540), 0x26ffffff);
 
     // Right: the rows of the category, or the values of the row being chosen.
-    const float pane_x = 424, pane_width = width_ - pane_x - 64, pane_top = 104, pane_height = 548;
+    const float pane_x = 64 + side + 60, pane_width = width_ - pane_x - 64, pane_top = 104, pane_height = 548;
     const std::size_t pane_start = paints_.size();
     if (settings_editing_ >= 0)
     {

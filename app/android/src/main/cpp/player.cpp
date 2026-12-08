@@ -114,9 +114,12 @@ class Video
             AMediaFormat_setInt32(format.get(), "priority", 0);  // Real time.
             return format;
         };
-        // Codecs ignore unknown keys. One that rejects them is configured again without.
-        bool configured = AMediaCodec_configure(codec_.get(), make_format(true).get(), surface, nullptr, 0) == AMEDIA_OK;
-        low_latency_ = configured;
+        // Codecs ignore unknown keys. One that rejects them is configured again
+        // without. Settings › Advanced settings › Low latency mode (on by
+        // default) turned off leaves them out from the start.
+        bool configured = AMediaCodec_configure(codec_.get(), make_format(settings.low_delay).get(), surface, nullptr,
+                                                0) == AMEDIA_OK;
+        low_latency_ = configured && settings.low_delay;
         if (!configured)
         {
             // A failed configure leaves the codec unusable. Start from a fresh instance.

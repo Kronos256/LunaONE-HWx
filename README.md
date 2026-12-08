@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.4</h1>
+<h1 align="center">LunaONE V1.5</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.4" src="https://img.shields.io/badge/download-V1.4-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.5" src="https://img.shields.io/badge/download-V1.5-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.4](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.5](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.4-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.5-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -47,17 +47,20 @@ Play the way you like:
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
 
-## New in V1.4
+## New in V1.5
 
-- **Keyboard and mouse in PC games.** **Settings › Controller › Keyboard in game** now starts on **Automatic**. In games that accept a keyboard and mouse (Hogwarts Legacy, Indiana Jones and the Great Circle, Space Marine 2…), LunaONE sends real keys and the mouse, and captures the pointer when the game asks for it. In the other games, the keyboard and mouse play as a controller, as before. **As a controller** and **Keyboard and mouse** force one way for every game. On macOS, Windows, Linux, FreeBSD, Android and Google TV, and KNULLI.
-- **The game's own mouse pointer.** When the mouse is free, LunaONE shows the pointer the game draws, as Luna's web client does, instead of the system arrow, and hides it when the game does. The pointer stays hidden while a controller is connected or the on-screen controller shows; the mouse still works.
-- **A mouse on Android and Google TV.** A USB or Bluetooth mouse now moves, clicks and scrolls in games, and is captured for a shooter's camera. A right click no longer leaves the game. Shift, Ctrl, Alt, F1 to F12, the keypad and the editing keys reach the game too.
-- **A keyboard and mouse on Anbernic handhelds (KNULLI).** A USB keyboard and mouse plugged into the handheld now work in games, as on a computer. See [docs/KNULLI.md](docs/KNULLI.md).
-- **No more green bar on Windows.** The 1080p picture no longer shows a green line along its bottom edge.
-- **Alt+Tab on Windows.** Coming back to LunaONE with Alt+Tab or the taskbar brings the game back in full screen, with the keyboard and mouse working.
-- **A sharper picture in Maximum quality.** Luna often sends about 6 Mbit/s, whatever the settings. With a custom quality and **Bitrate mode › Maximum quality**, LunaONE now asks Luna for at least 60 % of the chosen maximum bitrate (up to 15 Mbit/s). A wired connection is best. A note under the setting explains it.
+- **Video optimization, on by default on every version.** **Settings › Advanced settings › Video optimization** gathers two settings, both **activated by default**:
+  - **Low latency mode** shows each picture as soon as it is decoded (macOS, iPhone and iPad, Windows, Linux, FreeBSD, Android and Google TV, KNULLI);
+  - **Deblocking filter** smooths out the blocks that compression leaves on the picture (macOS, iPhone and iPad, Windows, Linux, FreeBSD, KNULLI). On Windows, Linux, FreeBSD and KNULLI, where LunaONE decodes the video itself, it is the decoder's own filter: turned off, the decoder skips it to save time (KNULLI skipped it until V1.4). On Apple devices, whose video chip always applies it, an extra pass on the GPU smooths out the blocks that remain. Android and Google TV keep their video chip's filter, with no setting.
 
-Thanks to **Kronos256** for reporting these issues.
+  Both can be turned off in **Settings › Advanced settings** at any time, for example if a slow device stutters. Settings saved by V1.4 or before switch to the new defaults once.
+- **Stick and mouse sensitivity.** **Settings › Controller › Stick sensitivity** and **Mouse sensitivity** go from 25 % to 200 % in steps of 25 % (100 % by default). Below 100 % is slower and more precise, above 100 % is faster.
+- **A larger interface on iPhone and Anbernic handhelds.** The text is 20 % larger on iPhone and on KNULLI handhelds, and the layout follows: the settings column widens with the text.
+- **Technical info with SELECT + START on Anbernic handhelds.** In game, pressing **SELECT + START** together shows or hides the technical info (FPS, bitrate, connection, battery). Holding them for one second still leaves the game, and MENU too. See [docs/KNULLI.md](docs/KNULLI.md).
+
+The same video optimization and stick sensitivity arrive on Nintendo Switch and Switch 2 in [LunaNX 4.1.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.1.0).
+
+Thanks to **Kronos256** for the video optimization idea.
 
 ## Screenshots
 

@@ -42,6 +42,9 @@ class PerformanceOverlay
         return gamepad;
     }
 
+    // A device's own buttons for the technical info (a handheld's SELECT + START).
+    void Toggle() { visible_.store(!visible_.load()); }
+
     void Sample(StreamCounters counters)
     {
         sampler_.Update(StreamRateSampler::Clock::now(), counters);

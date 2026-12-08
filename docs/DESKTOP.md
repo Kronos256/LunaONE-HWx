@@ -98,6 +98,14 @@ The Windows, Linux and FreeBSD windows show the Google TV library. The layout, p
 
 Controllers connect over USB or Bluetooth. Windows, Linux and FreeBSD read them through SDL2. Windows links SDL 2.32.10 statically from `third_party/sdl2`, and Linux and FreeBSD use the system's SDL2. SDL recognizes Xbox pads, PlayStation DualShock 4 and DualSense, Nintendo Pro Controllers and Joy-Con, and 8BitDo pads. 8BitDo pads work in X-input mode like an Xbox pad, in Switch mode like a Pro Controller, and in D-input mode through SDL's mappings for 17 models. A, B, X and Y follow the button positions, as on the Mac: the bottom button is A, even where a Nintendo or 8BitDo pad prints B on it. The hints show the labels printed on the pad in hand. The keyboard, the mouse and the on-screen keyboard drive the library, for example to search for a game.
 
+### Video optimization and sensitivity (V1.5)
+
+**Settings › Advanced settings › Video optimization** has two switches, both **on by default**. Turn either off there if the picture stutters on a slow computer.
+- **Deblocking filter** smooths out the blocks that compression leaves on the picture. Linux and FreeBSD skip FFmpeg's loop filter when it is off. Windows asks the Media Foundation decoder to skip it, if that decoder supports this (the journal says `decoder_tuning … deblocking=unsupported` otherwise). On the Mac, the video chip always applies the decoder's filter; the setting adds a pass on the GPU (Metal) that turns the small steps left at the edges of flat 8 × 8 blocks into ramps, and leaves real edges and textures alone.
+- **Low latency mode** shows each picture as soon as it is decoded: FFmpeg slice threads and low delay on Linux and FreeBSD, `MF_LOW_LATENCY` on Windows, and VideoToolbox real-time decoding on the Mac.
+
+**Settings › Controller › Stick sensitivity** and **Mouse sensitivity** scale the sticks and the mouse movements sent to the game, from 25 % to 200 % (100 % by default). Above 100 %, a stick reaches its edge sooner.
+
 ### Keyboard and mouse in game
 
 **Settings › Controller › Keyboard in game** has three choices. **Automatic** (the default since V1.4) reads what each game accepts from Luna (`supportedInputTypes` in the game's details): games that list `MOUSE_AND_KEYBOARD` get real keys and the mouse, as with **Keyboard and mouse** below, and the others get the keyboard and the mouse as a controller. **As a controller** and **Keyboard and mouse** force one way for every game.

@@ -13,7 +13,8 @@ namespace lunaone::apple
 // reach the GPU without a copy and are converted with the BT.601, BT.709 or
 // BT.2020 matrix read as limited range (Luna can flag full range for limited
 // samples). A spatial pass then smooths low-contrast compression blocks and
-// restores bounded edge detail. It adds no buffered frame.
+// restores bounded edge detail, after the deblocking pass when it is on.
+// Neither adds a buffered frame.
 class MetalVideoRenderer
 {
   public:
@@ -21,6 +22,9 @@ class MetalVideoRenderer
     {
         float denoise;
         float sharpen;
+        // Settings › Advanced settings › Deblocking filter: a pass that smooths
+        // the blocks compression leaves on the luma plane, on the GPU.
+        bool deblock = false;
     };
 
     // Returns null when Metal or the shader is unavailable.

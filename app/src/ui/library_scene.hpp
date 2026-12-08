@@ -107,13 +107,24 @@ class SceneHost
     // The players show the on-screen controller: on a touch screen, also
     // beside a keyboard and a mouse (a Windows or Linux tablet or laptop).
     virtual bool TouchControls() { return TouchScreen(); }
-    // The players send a keyboard to the game, as a controller or as keys.
+    // The players send a keyboard to the game, as a controller or as keys,
+    // and a mouse (not the iPhone and iPad).
     virtual bool KeyboardInGame() { return true; }
-    // The player decodes in software and offers its optimizations (KNULLI).
-    virtual bool VideoTuning() { return false; }
+    virtual bool MouseInGame() { return KeyboardInGame(); }
+    // Settings › Advanced settings › Video optimization: the low latency
+    // mode on every player, the deblocking filter where the player has one
+    // (the software decoder's on Windows, Linux, FreeBSD and KNULLI, a GPU
+    // pass on iPhone and iPad).
+    virtual bool LowLatencyChoice() { return true; }
+    virtual bool DeblockingChoice() { return false; }
+    // The interface larger on a small screen (an iPhone, a handheld): the
+    // whole layout, as far as the screen's height allows, then the text.
+    virtual float InterfaceScale() { return 1; }
     // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
     // device has its own (a handheld without sticks).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }
+    // The buttons for the technical info in game, for the hints.
+    virtual std::string OverlayShortcut(input::ControllerFamily family) { return input::OverlayChordName(family); }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
     virtual void OpenUrl(const std::string& address) = 0;
@@ -276,7 +287,10 @@ class LibraryScene
     std::vector<Hit> hits_;
     float scale_ = 1, width_ = 1280, offset_y_ = 0, pixel_width_ = 1280, pixel_height_ = 720;
     // The text size setting: 1 to 1.3.
-    float text_scale_ = 1;
+    // The text size setting, and what InterfaceScale() adds to the text when
+    // the layout could not take it.
+    float text_scale_ = 1, text_zoom_ = 1;
+    float TextScale() const { return text_scale_ * text_zoom_; }
     // The sign-in screen centres its 1280-wide design; the library uses the full width.
     float offset_x_ = 0;
 

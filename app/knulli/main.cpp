@@ -244,10 +244,13 @@ class Handheld final : public lunanx::ui::SceneHost
     }
 
     // No sticks for L3 + R3 + RB on these handhelds.
-    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START"; }
+    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START (1 s)"; }
+    std::string OverlayShortcut(lunanx::input::ControllerFamily) override { return "SELECT + START"; }
     // A USB keyboard and mouse also play, as on a computer.
     bool KeyboardInGame() override { return true; }
-    bool VideoTuning() override { return true; }
+    // A software decoder, and a small 4:3 screen: the interface 20 % larger.
+    bool DeblockingChoice() override { return true; }
+    float InterfaceScale() override { return 1.2f; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.

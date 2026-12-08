@@ -86,17 +86,30 @@ struct Frame
     std::vector<std::uint8_t> pixels;
 };
 
+// H.264 in software. Settings › Advanced settings › Video optimization, both
+// on by default: the deblocking filter (off, it is skipped to save time, at
+// the cost of block artifacts until the next keyframe), and the low latency
+// mode (slice threads, each picture out as soon as it is decoded; off, frame
+// threads add a picture of delay for more throughput).
 class Decoder
 {
   public:
-    explicit Decoder(int fps) : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps))
+    Decoder(int fps, bool deblocking, bool low_delay) : queue_limit_(lunanx::video::MaximumBurstAccessUnits(fps))
     {
         context_ = avcodec_alloc_context3(avcodec_find_decoder(AV_CODEC_ID_H264));
         if (context_)
         {
             context_->thread_count = 2;
-            context_->thread_type = FF_THREAD_SLICE;
-            context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+            if (low_delay)
+            {
+                context_->thread_type = FF_THREAD_SLICE;
+                context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+            }
+            else
+            {
+                context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+            }
+            if (!deblocking) context_->skip_loop_filter = AVDISCARD_ALL;
         }
         if (!context_ || !picture_ || !packet_ || avcodec_open2(context_, nullptr, nullptr) < 0)
         {
@@ -710,7 +723,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
 {
     // The automatic mode's values when it is on.
     const auto settings = lunanx::ResolvedPlaybackPreferences(lunanx::LoadPlaybackPreferences());
-    Decoder decoder(settings.fps);
+    Decoder decoder(settings.fps, settings.deblocking, settings.low_delay);
     AudioAndInput input(settings);
     std::mutex status_mutex;
     std::string status_line;

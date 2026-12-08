@@ -22,6 +22,8 @@ inline constexpr auto TouchSizes = input::kTouchSizes;
 inline constexpr auto TouchButtonOpacities = input::kTouchButtonOpacities;
 // Size of the interface's text, in percent: larger on a small screen.
 inline constexpr std::array TextSizes{80, 90, 100, 110, 120, 130};
+// Sensitivity of the mouse and of the sticks, in percent: 25 % to 200 %.
+inline constexpr std::array Sensitivities{25, 50, 75, 100, 125, 150, 175, 200};
 
 enum class PlaybackDecoder { Automatic, Hardware, Software };
 // How the keyboard and the mouse play in a game. Automatic: as a keyboard and
@@ -90,11 +92,18 @@ struct PlaybackPreferences
     int keyboard_button_opacity = 60;
     // The text of the library and settings, in percent of its usual size.
     int text_size = 100;
-    // KNULLI handhelds, whose software decoder skips H.264's deblocking filter
-    // to save time: keep it (no block artifacts), and decode each picture as
-    // soon as it comes (slice threads only, no frame threading delay).
-    bool deblocking = false;
-    bool low_delay = false;
+    // Video optimization, on by default; Settings › Advanced settings turns
+    // them off. The deblocking filter of H.264 (no block artifacts); off, a
+    // software decoder skips it to save time (Windows, Linux, FreeBSD,
+    // KNULLI). The low latency mode: each picture shown as soon as it is
+    // decoded (slice threads, MF_LOW_LATENCY, VideoToolbox real time,
+    // Android's low-latency keys).
+    bool deblocking = true;
+    bool low_delay = true;
+    // How far the mouse and the sticks move the game, in percent of what
+    // they send: below 100 % slower and finer, above faster.
+    int mouse_sensitivity = 100;
+    int stick_sensitivity = 100;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
@@ -163,12 +172,13 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings);
 PlaybackPreferences LoadPlaybackPreferences();
 bool SavePlaybackPreferences(const PlaybackPreferences& settings);
 input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
-// The decoder, picture filter, full-screen, on-screen controller, text size
-// and software decoder optimization rows are listed only by the players that
-// honour them.
+// The decoder, picture filter, full-screen, on-screen controller, text size,
+// low latency and deblocking rows are listed only by the players that honour
+// them. The keyboard rows come with the mouse sensitivity.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
                                             bool filter_choice = false, bool fullscreen_choice = false,
                                             bool touch_choice = false, bool keyboard_choice = true,
-                                            bool text_size_choice = false, bool video_tuning_choice = false);
+                                            bool text_size_choice = false, bool low_latency_choice = false,
+                                            bool deblocking_choice = false, bool mouse_choice = true);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

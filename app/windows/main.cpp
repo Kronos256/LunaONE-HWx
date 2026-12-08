@@ -198,6 +198,8 @@ class Desktop final : public lunanx::ui::SceneHost
     // A touch screen: the settings offer the on-screen controller, which the
     // player shows over the game.
     bool TouchControls() override { return GetSystemMetrics(SM_MAXIMUMTOUCHES) > 0; }
+    // The Windows decoder works in software: it can skip the deblocking filter.
+    bool DeblockingChoice() override { return true; }
 
     void SetFullscreen(bool fullscreen) override
     {

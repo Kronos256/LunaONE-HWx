@@ -69,6 +69,8 @@ struct ControllerOptions
     bool invert_left_y = false;
     // The D-pad pushes the left stick instead, for handhelds without sticks.
     bool dpad_as_left_stick = false;
+    // How far the sticks reach, in percent: 25 % to 200 %, held at the edge.
+    int stick_percent = 100;
 };
 
 constexpr GamepadState ApplyControllerOptions(GamepadState state, ControllerOptions options)
@@ -83,6 +85,17 @@ constexpr GamepadState ApplyControllerOptions(GamepadState state, ControllerOpti
     if (options.swap_xy) swap(kX, kY);
     if (options.invert_left_y)
         state.left_y = static_cast<std::int16_t>(state.left_y == -32768 ? 32767 : -state.left_y);
+    if (options.stick_percent != 100)
+    {
+        const auto scale = [percent = options.stick_percent](std::int16_t value) {
+            const long scaled = static_cast<long>(value) * percent / 100;
+            return static_cast<std::int16_t>(scaled > 32767 ? 32767 : scaled < -32768 ? -32768 : scaled);
+        };
+        state.left_x = scale(state.left_x);
+        state.left_y = scale(state.left_y);
+        state.right_x = scale(state.right_x);
+        state.right_y = scale(state.right_y);
+    }
     if (options.dpad_as_left_stick)
     {
         const int x = ((state.buttons & kDpadRight) ? 1 : 0) - ((state.buttons & kDpadLeft) ? 1 : 0);

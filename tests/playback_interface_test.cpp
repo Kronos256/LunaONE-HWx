@@ -40,26 +40,46 @@ int main()
     assert(PictureFilter(PlaybackFilter::Strong).denoise == 0.13f && PictureFilter(PlaybackFilter::Strong).sharpen == 0.20f);
     const auto listed = PlaybackChoices(PlaybackPreferences{}, true, true);
     assert(listed.size() == PlaybackChoices(PlaybackPreferences{}).size() + 2);
-    // The software decoder's two rows, last in the advanced settings under
-    // their heading, each with a line that says what it does.
+    // The video optimization rows, last in the advanced settings under their
+    // heading, each with a line that says what it does, both on at first.
+    // The deblocking filter only where the decoder can skip it.
     {
-        const auto tuned = PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, true);
+        const auto tuned = PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, true, true);
         assert(tuned.size() == PlaybackChoices(PlaybackPreferences{}).size() + 2);
         const auto& deblock = tuned[tuned.size() - 2];
         const auto& low_delay = tuned.back();
         assert(deblock.title == Tr("Filtre de déblocage") && low_delay.title == Tr("Mode faible latence"));
         assert(deblock.section == PlaybackSection::Advanced && deblock.group == Tr("Optimisation vidéo") &&
                low_delay.group == deblock.group && !deblock.note.empty() && !low_delay.note.empty());
-        assert(deblock.selected == 0 && low_delay.selected == 0);
+        assert(deblock.selected == 1 && low_delay.selected == 1);
         PlaybackPreferences changed;
-        deblock.apply(changed, 1);
-        low_delay.apply(changed, 1);
-        assert(changed.deblocking && changed.low_delay);
-        // Elsewhere, only the keyboard mode and the bitrate mode say what they do.
+        deblock.apply(changed, 0);
+        low_delay.apply(changed, 0);
+        assert(!changed.deblocking && !changed.low_delay);
+        const auto latency_only = PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, true, false);
+        assert(latency_only.size() == tuned.size() - 1 && latency_only.back().title == Tr("Mode faible latence") &&
+               latency_only.back().group == Tr("Optimisation vidéo"));
+        // Elsewhere, only the keyboard mode, the bitrate mode and the two
+        // sensitivities say what they do.
         const auto plain = PlaybackChoices(PlaybackPreferences{});
-        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 2);
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 4);
         for (const auto& row : plain)
-            assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit"));
+            assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit") ||
+                   row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris"));
+        // The sensitivities: 25 to 200 %, 100 % at first, the mouse's only
+        // with the keyboard and mouse in game.
+        for (const char* title : {"Sensibilité des joysticks", "Sensibilité de la souris"})
+        {
+            const auto row = std::ranges::find_if(plain, [&](const auto& choice) { return choice.title == Tr(title); });
+            assert(row != plain.end() && row->labels.size() == 8 && row->labels.front() == "25 %" &&
+                   row->labels.back() == "200 %" && row->labels[static_cast<std::size_t>(row->selected)] == "100 %");
+            PlaybackPreferences slow;
+            row->apply(slow, 0);
+            assert((slow.stick_sensitivity == 25) != (slow.mouse_sensitivity == 25) && ValidPlaybackPreferences(slow));
+        }
+        assert(std::ranges::none_of(PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, false, false, false),
+                                    [](const auto& row) { return row.title == Tr("Sensibilité de la souris"); }));
+        assert(!ValidPlaybackPreferences({.mouse_sensitivity = 30}) && !ValidPlaybackPreferences({.stick_sensitivity = 0}));
     }
     const auto filter_row = std::ranges::find_if(listed, [](const auto& row) { return row.title == Tr("Filtre d’image"); });
     assert(filter_row != listed.end() && filter_row->labels.size() == 3 && filter_row->selected == 1);
@@ -148,6 +168,19 @@ int main()
         assert(moved.left_x == -32767 && moved.left_y == -32767 && moved.buttons == 0);
         // Off: the D-pad stays a D-pad.
         assert(input::ApplyControllerOptions(pad, {}).buttons == input::kDpadRight);
+        // The sensitivity scales both sticks, held at the edge, and leaves
+        // the D-pad pushed all the way.
+        pad = {};
+        pad.left_x = 20000;
+        pad.left_y = -32768;
+        pad.right_x = -1000;
+        pad.right_y = 400;
+        moved = input::ApplyControllerOptions(pad, {.stick_percent = 50});
+        assert(moved.left_x == 10000 && moved.left_y == -16384 && moved.right_x == -500 && moved.right_y == 200);
+        moved = input::ApplyControllerOptions(pad, {.stick_percent = 200});
+        assert(moved.left_x == 32767 && moved.left_y == -32768 && moved.right_x == -2000 && moved.right_y == 800);
+        pad = {input::kDpadUp};
+        assert(input::ApplyControllerOptions(pad, {.dpad_as_left_stick = true, .stick_percent = 25}).left_y == 32767);
     }
 
     // Automatic mode: the device screen picks the stream, capped at 1080p.
