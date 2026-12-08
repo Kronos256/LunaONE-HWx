@@ -1,172 +1,111 @@
-<p align="center">
-  <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
-</p>
+# LunaONE-HWx — hardware H.264 decoding on the RK3566
 
-<h1 align="center">LunaONE V1.6</h1>
+A fork of **[LunaONE](https://github.com/kazar-root/LunaONE)** that decodes H.264 on the
+Rockchip **RK3566** VPU under mainline Linux (ROCKNIX / KNULLI handhelds) instead of on
+the CPU. Upstream LunaONE is by **KazaR-RooT**; this fork is by **Kronos256** and tracks
+upstream `main` (currently **V1.5**). It answers
+[kazar-root/LunaONE#7](https://github.com/kazar-root/LunaONE/issues/7).
 
-<p align="center">
-  <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
-  macOS · Windows · Linux · FreeBSD · iPhone &amp; iPad · Android · Google TV · KNULLI handhelds
-</p>
+## What was done
 
-<p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.6" src="https://img.shields.io/badge/download-V1.6-7c4dff"></a>
-  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
-</p>
+- H.264 is decoded by the **Hantro VPU** (`hantro-vpu`, `rockchip,rk3568-vpu-dec`) through
+  FFmpeg's `h264_v4l2request` (the mainline **V4L2 Request API**), which returns
+  `AV_PIX_FMT_DRM_PRIME` NV12 frames.
+- **Zero-copy, on by default.** The VPU's dma-buf is imported straight into the GPU as an
+  EGL external texture; no picture is read or copied on the CPU.
+- **Colour-correct.** The import is told to convert in BT.601 limited range, exactly like
+  SDL's NV12 shader, so the picture does not shift.
+- **Settings.** A new **Import direct (zéro copie)** row next to **Décodage vidéo**
+  (stored as the `zero_copy` preference, default on; `LUNAONE_HWDEC_ZEROCOPY=0` forces the copy).
+- **Safe fallback.** With no media-controller node (the H700), with an FFmpeg build without
+  the decoder, or when the VPU refuses the stream, decoding is done in software. A *silent*
+  software fallback is detected from the first frame's pixel format and reported as such.
+- **Self-contained build.** A static aarch64 FFmpeg 9.0 carrying the ROCKNIX v4l2-request
+  patch can be linked in, so the binary brings the decoder with it (no `libav*` dependency).
 
-> [!IMPORTANT]
-> **Unofficial project.** LunaONE is an independent, open-source client. It is not affiliated with, endorsed by or sponsored by Amazon. You sign in with your own Amazon account and play the games your Luna plan includes.
+## How it was achieved
 
-## What is LunaONE?
+- **Decoder** (`app/knulli/player.cpp`): opens the `v4l2request` hwaccel with
+  `av_hwdevice_find_type_by_name`, gated on a `/dev/media*` node so the H700 never even
+  tries it. Decoded DRM PRIME frames are either copied once into a reusable NV12 pool, or
+  imported with no copy.
+- **Zero-copy** (`DmaBufImporter`): imports the dma-buf with `EGL_EXT_image_dma_buf_import`
+  (plane FDs/offsets/pitches, and `EGL_DMA_BUF_PLANE0_MODIFIER_LO/HI_EXT` when
+  `EGL_EXT_image_dma_buf_import_modifiers` is present), attaches it to an
+  `SDL_PIXELFORMAT_EXTERNAL_OES` texture with `SDL_GL_BindTexture` +
+  `glEGLImageTargetTexture2DOES`, and crops the coded size to the codec's visible size
+  (the VPU pads 1080p to 1088 lines). It passes `EGL_YUV_COLOR_SPACE_HINT_EXT` =
+  `EGL_ITU_REC601_EXT` and `EGL_SAMPLE_RANGE_HINT_EXT` = `EGL_YUV_NARROW_RANGE_EXT` so
+  Mali's external sampler matches SDL's NV12 shader. The EGLImage is rebuilt per picture,
+  so a recycled capture buffer is never sampled through a stale image.
+- **Fallback policy**: no `/dev/media*`, no `v4l2request`, or three hardware failures in a
+  row → software for the rest of the game; the swap happens at the next key frame so the
+  pictures never stop. The hardware decoder is never assumed: `backend=v4l2request` is only
+  reported after a real DRM PRIME frame comes back.
+- Details: **[docs/HWDEC.md](docs/HWDEC.md)** (kernel and FFmpeg, verification commands) and
+  **[docs/KNULLI.md](docs/KNULLI.md)** (settings, environment variables, build).
 
-LunaONE plays your **Amazon Luna** games in a real app instead of a web browser. Sign in once by scanning a QR code, browse the catalog, press Play.
+## Benchmarks
 
-Play the way you like:
-- **a controller**: Xbox, PlayStation, Nintendo or 8BitDo, over USB or Bluetooth;
-- **a keyboard and a mouse**: real keys in the PC games that accept them, a controller in the others;
-- **a touch screen**, with a virtual gamepad you can move, resize and hide.
+Device: **Powkiddy RGB30**, ROCKNIX 20261206 (mainline kernel 7.3.5, aarch64, glibc 2.44),
+Hantro VPU, Mali-G52, kwin_wayland, SDL 2.32.10.
 
-<p align="center">
-  <img src="docs/images/freebsd-indiana-jones.jpg" width="92%" alt="Indiana Jones and the Great Circle streaming in 1080p at 60 FPS in a LunaONE window, over the library">
-</p>
-<p align="center"><sub>Indiana Jones and the Great Circle in 1080p at 60 FPS, over the LunaONE library (FreeBSD desktop).</sub></p>
+### Offline decoding — `build/hdbench.c` (local files, VPU only)
 
-## Download
+| File | VPU decode-only | CPU copy per frame | End-to-end with the copy |
+| --- | --- | --- | --- |
+| 720p60 | 235.8 fps | 9.92 ms | 70.6 fps |
+| 1080p60 (10 s) | 120.5 fps | 22.21 ms | 32.8 fps |
+| 1080p60 (30 s, Big Buck Bunny) | 327.6 fps | 23.98 ms | 37.0 fps |
 
-**[Get LunaONE V1.6](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+The Hantro decodes 1080p60 with room to spare; it is the CPU copy out of the uncached
+dma-buf (22–24 ms per 1080p frame) that caps the copy path — exactly what zero-copy removes.
 
-| Device | File |
-| --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.6-macOS-universal.zip` |
-| Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
-| Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
-| FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
-| Android 8+, Google TV | `…-Android-GoogleTV.apk` |
-| iPhone and iPad (iOS 17+) | `…-iOS.ipa`, installed with AltStore or Sideloadly |
-| Anbernic handhelds with KNULLI | `…-KNULLI-aarch64.zip`, see [docs/KNULLI.md](docs/KNULLI.md) |
+### In-game Luna decoding — `stream_metrics` (720p60 stream, Goat Simulator 3)
 
-The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
+| Path | Decode thread | `copy_ms` | `upload_ms` | Frame rate\* |
+| --- | --- | --- | --- | --- |
+| Pooled CPU copy | 71 % of one core | ~12 | 1 | 59 fps |
+| **Zero-copy (default)** | **4 %** | **0.00** | **0** | **59.4 fps** |
 
-## New in V1.6
+\* measured with EmulationStation paused. Whole-process average with zero-copy:
+**36.8 % of one core (0.37 cores)**, against ~71 % on the decode thread alone for the copy.
 
-- **The on-screen keyboard can be resized, moved and made see-through.** The purple keyboard (**LB + LT + RB + RT** in game) now has, beside its line of text, **−** and **+** for its size (40 % to 100 %) and **−** and **+** for its opacity (20 % to 100 %): the game shows through it, and the letters of the keys stay readable. With the controller, **LB** / **RB** change its opacity and **LT** / **RT** its size (each pressed alone). Hold a finger, or the mouse button, for 3 seconds on its line of text or its edge, and it follows to wherever you want it on the screen. Its size, opacity and place are kept, and **Settings › Controller** offers them too (**On-screen keyboard position › Default** puts it back at the bottom).
-- **Symbols, and more ways to close it.** **L3** or the **@#&** key shows two pages of symbols and accented letters (the digits stay); **ABC** brings the letters back. **View** closes the keyboard, **Menu** still sends Enter and closes it. Fingers type as soon as they land, the nearest key when one lands between two, with several fingers at once. On a computer, a click types too, and a game that captures the mouse lets it go while the keyboard is open.
-- **A new editor for the virtual gamepad** (iPhone, iPad, Android, touch-screen PCs). Holding the gamepad button opens a clearer card: a slider with − and + for the size of the whole gamepad (or of the selected control), another for its opacity, Reset or Hide, and Done. The card itself can be made smaller or fainter (**This window**), and moved: hold it for 3 seconds. The selected control has a purple halo.
+**The intermittent ~36 fps cap** is **EmulationStation's animated UI** competing with kwin:
+it appears with *and* without the copy, and pausing the frontend
+(`kill -STOP $(pgrep -f emulationstation)`) restores 59.4 fps. It is not the decoder and not
+the copy.
 
-The same keyboard arrives on Nintendo Switch and Switch 2 in [LunaNX 4.2.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.2.0), with a finger on the console's screen.
+**Colours**: `build/colortest.c` renders one decoded frame both ways and compares the
+readback with the values expected from the NV12 planes. Mali's *default* external-sampler
+conversion differs from SDL's NV12 shader by a mean of **7.23** per channel; with the
+BT.601 + narrow-range hints the error is **0.01**.
 
-## Screenshots
+## How it was tested
 
-<table>
-  <tr>
-    <td colspan="2"><img src="docs/images/iphone-fallout4-keyboard.jpg" alt="Fallout 4 on iPhone: the character's name typed with the on-screen keyboard over the game"></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub><b>New in V1.3: the on-screen keyboard.</b> Type a name or any text in a game, so games like Fallout 4 can now be played from start to finish (Fallout 4 on iPhone).</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/iphone-library.jpg" alt="The library on iPhone: the Top 10 with large covers"></td>
-    <td width="50%"><img src="docs/images/iphone-search.jpg" alt="Searching the Luna catalog on iPhone"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Library</b>: Top 10, Continue playing, All games, ten at a time.</sub></td>
-    <td align="center"><sub><b>Search</b> through the whole Luna catalog.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/iphone-landscape-gamepad.jpg" alt="A racing game on an iPhone held on its side, with the virtual gamepad"></td>
-    <td><img src="docs/images/iphone-launch-gamepad.jpg" alt="A game launching on iPhone, with the virtual gamepad already in place"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Virtual gamepad</b> over a racing game on iPhone.</sub></td>
-    <td align="center"><sub><b>Launch</b>: the virtual gamepad is ready before the picture.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/android-auto-wrc.jpg" alt="WRC Generations launching on the screen of a car with Android Auto"></td>
-    <td><img src="docs/images/sign-in.jpg" alt="The sign-in screen: account country and the three sign-in steps"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Android</b>, even on a car's screen.</sub></td>
-    <td align="center"><sub><b>Sign-in</b> with a QR code, no password typed.</sub></td>
-  </tr>
-</table>
+- On a real **Powkiddy RGB30** over SSH. The original install was left untouched; the build
+  was staged non-destructively under `/storage/roms/ports` and driven with a virtual-keyboard
+  tool (`build/ukey.py`) that plays a game through the app's own controls.
+- The decoder genuinely in use is read from the journal: `ffmpeg_info Using V4L2 media driver
+  hantro-vpu (7.3.5) for S264`, `decoder backend=v4l2request pix_fmt=drm_prime`,
+  `stream_metrics … zero_copy=1 copy_ms=0.00`, and **no** `hwdec_unavailable` /
+  `hwdec_fallback` line.
+- Standalone probes: `build/hdtest.c` (VPU / V4L2 probe), `build/hdbench.c` (decode + copy
+  timing), `build/colortest.c` (colour-path comparison, both paths on the same frame).
+- Counters: `stream_metrics` is written every 10 s while a game runs and once at the end.
 
-## Controls
+## Builds
 
-| Action | Controller | Keyboard and mouse |
+Each build is upstream LunaONE plus the hardware-decoding work. Binaries are kept with the
+project backups.
+
+| Build | Base | Summary |
 | --- | --- | --- |
-| Move | Left stick, D-pad | Arrows, or ZQSD (WASD on a QWERTY keyboard) |
-| Camera | Right stick | Mouse, after a click in the picture |
-| A · B · X · Y | A · B · X · Y | Space · Esc or Backspace · X · Y |
-| Menu · View | Menu · View | Enter · Tab |
-| LB · RB · LT · RT | LB · RB · LT · RT | A · E (Q · E in QWERTY) · 1 · 3, or right click · left click |
-| On-screen keyboard | LB + LT + RB + RT | — |
-| Leave the game | L3 + R3 + RB | Space + Esc |
-
-This table is the keyboard and mouse **as a controller**. **Settings › Controller › Keyboard in game** is on **Automatic**: games that accept a keyboard and mouse get real keys and the mouse instead, and the others get this table. **As a controller** or **Keyboard and mouse** forces one way for every game.
-
-### On-screen keyboard in games
-
-Press **LB + LT + RB + RT** together (L1 + L2 + R1 + R2 on PlayStation, L + ZL + R + ZR on Nintendo) during a game. A keyboard in your language (AZERTY in French, QWERTZ in German…) appears over the game, and what you type reaches the game as real key presses:
-
-| Button | Action |
-| --- | --- |
-| D-pad or left stick | Move between the keys |
-| A | Type the selected key |
-| B | Delete |
-| X | Space |
-| Y | Shift (capital letters, and the second page of symbols) |
-| L3 | Symbols and accented letters, then the letters again (or the **@#&** / **ABC** key) |
-| LB / RB | Less / more opaque (pressed alone) |
-| LT / RT | Smaller / larger (pressed alone) |
-| Menu | Enter, and close the keyboard |
-| View, or LB + LT + RB + RT | Close the keyboard |
-
-With a finger or the mouse, tap the keys directly. Beside the line of text, **−** and **+** change the keyboard's size (left) and opacity (right). Hold the line of text or the edge of the keyboard for 3 seconds: a purple bar fills, then the keyboard follows your finger or the mouse. It stays where you leave it.
-
-On a touch screen, tap the small **ABC** button next to the virtual gamepad's show/hide button to open or close the keyboard. In **Settings › Controller**:
-- **On-screen keyboard size**, **On-screen keyboard opacity** and **On-screen keyboard position** are the ones you chose in game; **Default** puts the keyboard back at the bottom, centred;
-- **On-screen keyboard button** hides ABC entirely: LB + LT + RB + RT still opens and closes the keyboard (ABC's own opacity is set in the virtual gamepad's editor);
-- **On-screen keyboard** turns the keyboard off.
-
-### Virtual gamepad on touch screens
-
-On a phone, a tablet or a touch-screen PC, a virtual gamepad appears over the game.
-- **Show or hide it:** tap the small gamepad button at the top of the screen. **Settings › Controller › Controller button opacity** fades that button, down to 0 % (out of sight, but a tap at its place still works).
-- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it (it gets a purple halo), pinch it or use the **Size** slider to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). A, B, X and Y move, resize and hide one by one. Holding ABC opens the editor too, and both buttons at the top can be moved and resized there; select one to set its opacity with the **Opacity** slider. With nothing selected, the sliders set the whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %). The editor's card has its own small − and + (**This window**) to make it smaller or fainter, and moves when held for 3 seconds. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
-- **Settings › Controller** sets its size and opacity, or turns it off. A real controller takes over as soon as it is connected.
-
-## Streaming resolution and FPS settings
-
-I've added support for 60 FPS and the option to select 2K (1440p) and 4K (2160p) in anticipation of future developments on Amazon Luna's side, when these options become officially available.
-
-Depending on your Luna subscription and the time of day you play, 60 FPS may work perfectly fine. However, if you want the most stable experience under all conditions and want to avoid frame skipping issues, switch to 30 FPS.
-
-**Recommendation:**
-- **30 FPS:** recommended for maximum stability and compatibility.
-- **60 FPS:** available for users who want smoother gameplay. Performance may vary depending on your subscription and playing conditions.
-- **1440p (2K) and 2160p (4K):** available as resolution options, anticipating future Amazon Luna support.
-
-If you experience frame skipping, switching to 30 FPS is the recommended workaround. Change it in **Settings › Advanced settings › Frame rate** (and **Resolution**).
-
-## Features
-
-- **1080p at 60 FPS**, or 30 FPS for maximum stability, with quality profiles from *Low* (weak Wi-Fi) to *Ultra* (wired), or fully automatic. 1440p (2K) and 2160p (4K) can already be selected for when Luna offers them (see [Streaming resolution and FPS settings](#streaming-resolution-and-fps-settings)).
-- **The whole Luna catalog**: Top 10, Continue playing, All games and search. Games outside your plan are clearly marked.
-- **Sign-in without a password**: scan the QR code and confirm on Amazon's own page.
-- **Your controller's button names**, with swap A/B, swap X/Y and invert Y.
-- **One-click updates** checked against GitHub's SHA-256.
-- **11 languages**: English, French, German, Spanish, Italian, Portuguese, Russian, Chinese, Polish, Dutch and Swedish.
-- **Private**: no LunaONE server, no telemetry. Your sign-in stays on your device.
-
-## FAQ
-
-**Do I need a Luna subscription?** Yes. LunaONE only replaces the browser: you play the games your Amazon Luna plan includes.
-
-**Does it work without a controller?** Yes: with the keyboard and mouse on a computer, or with the virtual gamepad on a phone, a tablet or a touch-screen PC.
-
-**Is it safe?** LunaONE never sees your password: you confirm a code on Amazon's website. The source code is open; see [Privacy](#privacy).
-
-**Where do I report a problem?** [Open an issue](https://github.com/kazar-root/LunaONE/issues) with your device and what happened. The `runtime.log` file in LunaONE's data folder helps; remove personal details first.
+| **V1.5-HWx** (current) | LunaONE **V1.5** | The whole work rebased onto upstream V1.5. Hardware H.264, zero-copy by default, BT.601 colour match, the Settings row, and a **static aarch64 FFmpeg 9.0** so the binary is self-contained. 720p60 at 59.4 fps, 0.37 cores. |
+| V1.4-HWx-r4 | LunaONE V1.4 | Adds the **Import direct (zéro copie)** Settings row and turns zero-copy on by default. 59.4 fps, 0.37 cores. |
+| V1.4-HWx-r3 | LunaONE V1.4 | BT.601 colour match; zero-copy the default path. |
+| V1.4-HWx-r2 | LunaONE V1.4 | Zero-copy dma-buf import (opt-in); `copy_ms`/`upload_ms` drop to 0. |
+| V1.4-HWx-r1 | LunaONE V1.4 | First hardware decoding: `h264_v4l2request` on the Hantro, one pooled CPU copy. 59 fps. |
 
 ## Privacy
 
@@ -174,12 +113,12 @@ Your Amazon sign-in, settings and logs stay in LunaONE's private folder on your 
 
 ## For developers
 
-How it works, the source layout and build instructions are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Platform notes: [desktop](docs/DESKTOP.md) · [Android](docs/ANDROID.md) · [iPhone and iPad](docs/IPADOS.md) · [KNULLI](docs/KNULLI.md).
+How it works, the source layout and build instructions are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Platform notes: [desktop](docs/DESKTOP.md) · [Android](docs/ANDROID.md) · [iPhone and iPad](docs/IPADOS.md) · [KNULLI](docs/KNULLI.md) · **[RK3566 hardware decoding](docs/HWDEC.md)**.
 
 ## License and credits
 
 LunaONE is created by **KazaR-RooT** and released under the [GPL-3.0](LICENSE). It grew out of **[LunaNX](https://github.com/kazar-root/LunaNX)**, the Amazon Luna client for the Nintendo Switch.
 
-Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds, and for reporting the keyboard, mouse, Windows and bitrate issues fixed in V1.4. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
+Thanks to **Kronos256** for the idea of the **Video optimization** settings (deblocking filter and low latency mode), which greatly improve performance on some Anbernic handhelds, and for reporting the keyboard, mouse, Windows and bitrate issues fixed in V1.4, and for the RK3566 hardware decoding in this fork. Third-party components keep their own licenses: see [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Game artwork belongs to its rights holders.
 
 <p align="center"><sub>LunaONE is not affiliated with, endorsed by or sponsored by Amazon or Amazon Luna.</sub></p>
