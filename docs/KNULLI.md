@@ -71,7 +71,7 @@ The sign-in and the settings are also in `lunaone/data`. Do not share that folde
 - **Video.** The H.264 stream is decoded by a small static FFmpeg. On the H700, which has no video decoder the kernel drives, this is software, on three threads. On the RK3566 (ROCKNIX and other mainline kernels), the Hantro VPU decodes through the V4L2 Request API, as on [ROCKNIX](https://rocknix.org) itself. SDL shows the YUV picture scaled to the screen; the software path sends IYUV, the hardware path the NV12 the VPU produces.
 - **Environment variables.** When set, they take precedence over the settings.
   - `LUNAONE_HWDEC=auto` follows **Settings › Advanced settings › Décodage vidéo**; `off` keeps the software decoder; `v4l2request` tries the hardware decoder whatever the setting.
-  - `LUNAONE_HWDEC_ZEROCOPY=1` imports the VPU's dma-buf straight into the GPU instead of copying each picture on the CPU (about 0.7 core saved on the RK3566). Off by default; it falls back to the copy on its own when the display stack cannot take the dma-buf.
+  - `LUNAONE_HWDEC_ZEROCOPY=0` forces the CPU copy of each decoded picture. Zero-copy (importing the VPU's dma-buf straight into the GPU, about 0.7 core saved on the RK3566) is on by default; it falls back to the copy on its own when the display stack cannot take the dma-buf.
   - `LUNAONE_DEBLOCK=1` keeps the deblocking filter (`0` skips it); the hardware decoder ignores it.
   - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads); the hardware decoder ignores it.
   - `LUNAONE_DECODE_THREADS=n` sets the number of software decoder threads.
