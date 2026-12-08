@@ -141,4 +141,5 @@ The two runs should show the same picture; the hardware one keeps the RK3566 CPU
 - `app/src/core/playback_preferences.*`: the `zero_copy` preference (default on) and its Settings row.
 - `app/src/ui/library_scene.*`: the per-player setting row.
 - `CMakeLists.txt`: links `libdrm` and `libudev` when they are present (required by the static FFmpeg with V4L2 Request).
-- `scripts/build_ffmpeg_knulli.sh`: reproducible FFmpeg 9.0 + ROCKNIX v4l2-request build.
+- `scripts/build_ffmpeg_knulli.sh`: reproducible FFmpeg 9.0 + ROCKNIX v4l2-request build (native Debian, for the shipped archive).
+- `build/build_ffmpeg_static_wsl.sh` + `build/wsl_configure_static.sh` + `build/wsl_build_static.sh`: the same FFmpeg cross-built statically for aarch64 in WSL and linked into the app, so the test binary carries the decoder with no `libav*` dependency.
