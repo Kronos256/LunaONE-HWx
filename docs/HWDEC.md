@@ -64,12 +64,12 @@ In `lunaone/data/runtime.log`:
 - `video_device` lines name every video node and its driver;
 - `media_devices` lists the media controller nodes (`/dev/media*`);
 - `decoder_request` shows the setting, the `LUNAONE_HWDEC` override, and whether the renderer takes NV12 textures;
-- `hwdec_unavailable` means the hardware was not even tried (`ffmpeg_without_v4l2request` for an archive built without the patch, `no_media_device` on the H700);
+- `hwdec_unavailable` means the hardware was not used: `ffmpeg_without_v4l2request` for an archive built without the patch, `no_media_device` when there is no media controller node (the H700), or `hwaccel_init_failed` when the driver could not initialise on the first frame;
 - `ffmpeg_info` contains FFmpeg's `Using V4L2 media driver <driver>` once it has found and opened the stateless video node — this is the proof that the VPU, not a fallback path, is behind the decoder;
-- `decoder` says `backend=v4l2request pix_fmt=drm_prime`. On its own this line only means `avcodec_open2` succeeded; the driver is initialised on the first frame, so a stream the Hantro cannot take still fails later and logs `hwdec_fallback`;
+- `decoder` says `backend=v4l2request pix_fmt=drm_prime`. On its own this line only means `avcodec_open2` succeeded; the driver is initialised on the first frame, and if FFmpeg cannot initialise it there, FFmpeg silently retries in software inside the same context. The player checks the first frame's pixel format: a frame that is not DRM PRIME logs `hwdec_unavailable hwaccel_init_failed` and makes `backend=software` from then on, and the swap to the threaded software decoder happens at the next key frame so the pictures never stop;
 - `stream_metrics` ends the game with `backend=... decoded=N shown=N`. `backend=v4l2request` with `decoded` growing means DRM PRIME frames came back from the VPU. Any `hwdec_fallback` line means the software decoder took over for the rest of the game.
 
-So the verification is: `ffmpeg_info Using V4L2 media driver`, then `stream_metrics backend=v4l2request decoded>0`, with no `hwdec_fallback`. If `backend=v4l2request` appears but `decoded` stays at zero, the stream is not reaching the decoder; check `v4l2-ctl --list-formats-out` and the `hantro` messages.
+So the verification is: `ffmpeg_info Using V4L2 media driver`, then `stream_metrics backend=v4l2request decoded>0`, with no `hwdec_fallback` and no `hwdec_unavailable hwaccel_init_failed`. If `backend=v4l2request` appears but `decoded` stays at zero, the stream is not reaching the decoder; check `v4l2-ctl --list-formats-out` and the `hantro` messages.
 
 To force one path while testing, start the game with:
 
@@ -82,7 +82,7 @@ The two runs should show the same picture; the hardware one keeps the RK3566 CPU
 
 ## Implementation map
 
-- `app/knulli/player.cpp`: chooses the decoder (`settings.decoder`, `LUNAONE_HWDEC`), opens `v4l2request` through `av_hwdevice_find_type_by_name`, transfers DRM PRIME NV12 frames, renders NV12 with `SDL_UpdateNVTexture`, falls back to software on failure, and logs the device nodes, FFmpeg messages and the backend.
+- `app/knulli/player.cpp`: chooses the decoder (`settings.decoder`, `LUNAONE_HWDEC`), opens `v4l2request` through `av_hwdevice_find_type_by_name`, transfers DRM PRIME NV12 frames, renders NV12 with `SDL_UpdateNVTexture`, verifies the first frame really came from the VPU, falls back to software on failure, and logs the device nodes, FFmpeg messages and the backend.
 - `app/knulli/main.cpp`: offers the **Décodage vidéo** setting on KNULLI.
 - `app/src/ui/library_scene.*`: the per-player setting row.
 - `CMakeLists.txt`: links `libdrm` and `libudev` when they are present (required by the static FFmpeg with V4L2 Request).
