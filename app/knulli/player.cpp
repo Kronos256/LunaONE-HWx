@@ -1319,7 +1319,8 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     // Initialize fails and the frames are copied as before; LUNAONE_HWDEC_ZEROCOPY=0
     // forces the copy.
     DmaBufImporter importer;
-    const bool zero_copy = EnvironmentNumber("LUNAONE_HWDEC_ZEROCOPY", 1) != 0 && importer.Initialize(screen.renderer);
+    const bool zero_copy = EnvironmentNumber("LUNAONE_HWDEC_ZEROCOPY", settings.zero_copy ? 1 : 0) != 0 &&
+                           importer.Initialize(screen.renderer);
     if (zero_copy) lunanx::LogRuntimeEvent("knulli", "hwdec_zerocopy", "enabled");
     Decoder decoder(resolved.fps, settings.deblocking, settings.low_delay, settings.decoder,
                     Nv12Textures(screen.renderer), zero_copy);

@@ -104,6 +104,9 @@ struct PlaybackPreferences
     // they send: below 100 % slower and finer, above faster.
     int mouse_sensitivity = 100;
     int stick_sensitivity = 100;
+    // RK3566: import the VPU's dma-buf straight into the GPU instead of copying
+    // each hardware-decoded picture on the CPU. Ignored on the software path.
+    bool zero_copy = true;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
