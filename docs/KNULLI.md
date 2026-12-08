@@ -39,6 +39,19 @@ On its first start, LunaONE chooses the **Low** quality profile: Baseline, 720p,
 
 Try them if the picture shows blocks or does not feel smooth: on some handhelds they make it cleaner and smoother, on others the deblocking filter costs too much. Thanks to **Kronos256**, who found this combination on a ROCKNIX RGB30 (RK3566) and suggested these settings.
 
+## Hardware decoding (RK3566)
+
+On mainline Linux, as ROCKNIX runs it, the RK3566 exposes its Hantro VPU through the **V4L2 Request API**: a media controller node (`/dev/media0`) drives a stateless H.264 video node, and the Hantro driver (`hantro_vpu`) decodes 1080p H.264 without the CPU. LunaONE uses it when its static FFmpeg was built with the V4L2 Request patch; the same archive still runs on the H700, which has no media controller node, so the software path stays in use.
+
+**Settings › Advanced settings › Décodage vidéo** chooses:
+- **Automatique** tries the hardware decoder, then falls back to software when the device or the stream cannot use it;
+- **Matériel** also tries hardware first (the fallback is kept, so a wrong choice never stops playback);
+- **Logiciel** always decodes in software.
+
+The hardware decoder ignores the deblocking filter and low latency switches, which tune the software decoder only. If the stream is larger than 1080p or uses a profile the Hantro cannot take, LunaONE logs the failure and switches to software for the rest of the game.
+
+The journal (`lunaone/data/runtime.log`) records what happened: `decoder_request`, `video_device`, `media_devices`, `ffmpeg_info` (the V4L2 media driver FFmpeg picked), `decoder` with `backend=v4l2request` or `backend=software`, and `stream_metrics` with the backend and the decoded picture count. See [HWDEC.md](HWDEC.md) for the kernel and FFmpeg details and the verification commands.
+
 ## When something goes wrong
 
 LunaONE writes two logs in its folder on the SD card:
@@ -50,11 +63,12 @@ The sign-in and the settings are also in `lunaone/data`. Do not share that folde
 ## How it works
 
 - **Display.** The library is drawn in software into a picture (`app/knulli/canvas.cpp`), with stb_truetype for the text and stb_image for the covers. SDL shows that picture, so no particular graphics driver is needed.
-- **Video.** The H.264 stream is decoded in software by a small static FFmpeg, on three threads. Unless **Deblocking filter** is on, it skips the deblocking filter. SDL shows the YUV picture scaled to the screen.
+- **Video.** The H.264 stream is decoded by a small static FFmpeg. On the H700, which has no video decoder the kernel drives, this is software, on three threads. On the RK3566 (ROCKNIX and other mainline kernels), the Hantro VPU decodes through the V4L2 Request API, as on [ROCKNIX](https://rocknix.org) itself. SDL shows the YUV picture scaled to the screen; the software path sends IYUV, the hardware path the NV12 the VPU produces.
 - **Environment variables.** When set, they take precedence over the settings.
-  - `LUNAONE_DEBLOCK=1` keeps the deblocking filter (`0` skips it).
-  - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads).
-  - `LUNAONE_DECODE_THREADS=n` sets the number of decoder threads.
+  - `LUNAONE_HWDEC=auto` follows **Settings › Advanced settings › Décodage vidéo**; `off` keeps the software decoder; `v4l2request` tries the hardware decoder whatever the setting.
+  - `LUNAONE_DEBLOCK=1` keeps the deblocking filter (`0` skips it); the hardware decoder ignores it.
+  - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads); the hardware decoder ignores it.
+  - `LUNAONE_DECODE_THREADS=n` sets the number of software decoder threads.
 - **Libraries.** SDL2 and libcurl come from KNULLI. FFmpeg, Opus, Mbed TLS, the C++ library and the fonts ship with LunaONE.
 - **Controls.** KNULLI usually gives SDL a mapping for the built-in controls. When it does not, `LunaONE.sh` asks PortMaster, if it is installed. Failing that, LunaONE builds a mapping from EmulationStation's `es_input.cfg`, as KNULLI does for its emulators. If A and B end up swapped, use **Settings › Controller › Swap A/B**.
 - **Data folder.** KNULLI runs as root from an SD card that may be exFAT, so the KNULLI build accepts a data folder that the file system cannot make private.
@@ -66,18 +80,16 @@ The archive is built natively on Debian 12 arm64: glibc 2.36, GCC 12, and the SD
 
    ```sh
    sudo apt-get install build-essential cmake ninja-build pkg-config libsdl2-dev libcurl4-openssl-dev \
-     fonts-dejavu-core zip
+     git curl xz-utils libdrm-dev libudev-dev fonts-dejavu-core zip
    ```
 
-2. Build a small static FFmpeg from Debian's source package (`apt-get source ffmpeg`), keeping only the H.264 decoder:
+2. Build the small static FFmpeg (9.0, with the ROCKNIX V4L2 Request patch) through the script, which checks the checksums and refuses a build without the hardware decoder:
 
    ```sh
-   ./configure --prefix=$HOME/ffmpeg-static --enable-static --disable-shared --enable-pic --disable-programs \
-     --disable-doc --disable-debug --disable-everything --enable-decoder=h264 --enable-parser=h264 \
-     --disable-avdevice --disable-avformat --disable-avfilter --disable-swresample --disable-postproc \
-     --disable-network --disable-autodetect
-   make -j6 && make install
+   sh ./scripts/build_ffmpeg_knulli.sh
    ```
+
+   It installs to `$HOME/ffmpeg-static` (change it with `LUNAONE_FFMPEG_PREFIX`). The script verifies the configure result and stops if the V4L2 Request decoder was left out, so it cannot ship a software-only FFmpeg by accident. Debian 12's 6.1 kernel headers are enough.
 
 3. Build LunaONE:
 

@@ -248,6 +248,9 @@ class Handheld final : public lunanx::ui::SceneHost
     // A USB keyboard and mouse also play, as on a computer.
     bool KeyboardInGame() override { return true; }
     bool VideoTuning() override { return true; }
+    // The RK3566 has the Hantro VPU: V4L2 Request decoding when the FFmpeg
+    // build has it, software on the H700.
+    bool DecoderChoice() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.

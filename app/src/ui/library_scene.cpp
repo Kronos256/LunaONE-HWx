@@ -1373,8 +1373,8 @@ void LibraryScene::SubmitSearch()
 
 std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferences& preferences)
 {
-    return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
-                           true, host_.VideoTuning());
+    return PlaybackChoices(preferences, host_.DecoderChoice(), false, !host_.TouchScreen(), host_.TouchControls(),
+                           host_.KeyboardInGame(), true, host_.VideoTuning());
 }
 
 // The settings screen, as on the Mac: categories on the left, the rows of the

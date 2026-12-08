@@ -111,6 +111,9 @@ class SceneHost
     virtual bool KeyboardInGame() { return true; }
     // The player decodes in software and offers its optimizations (KNULLI).
     virtual bool VideoTuning() { return false; }
+    // The player offers the hardware/software decoder choice (KNULLI, which
+    // may run on an RK3566 with V4L2 Request decoding).
+    virtual bool DecoderChoice() { return false; }
     // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
     // device has its own (a handheld without sticks).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }
