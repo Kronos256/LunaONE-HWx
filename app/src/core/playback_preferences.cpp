@@ -273,6 +273,9 @@ PlaybackPreferences LoadPlaybackPreferences()
                         int keyboard_mode = 0;
                         if (file >> keyboard_mode && keyboard_mode >= 0 && keyboard_mode <= 2)
                             extended.keyboard_mode = static_cast<KeyboardMode>(keyboard_mode);
+                        // Then the RK3566 zero-copy import (on when absent).
+                        bool zero_copy = true;
+                        if (file >> zero_copy) extended.zero_copy = zero_copy;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -304,7 +307,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.keyboard_button
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
-             << static_cast<int>(settings.keyboard_mode) << '\n';
+             << static_cast<int>(settings.keyboard_mode) << ' ' << settings.zero_copy << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -500,9 +503,17 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     choices.back().note = Tr("Luna envoie souvent près de 6 Mbit/s. Qualité maximale lui demande au moins 60 % du débit "
                              "maximal : image plus nette, connexion filaire conseillée.");
     if (decoder_choice)
+    {
         append("Décodage vidéo", &PlaybackPreferences::decoder,
             std::vector<PlaybackDecoder>(Decoders.begin(), Decoders.end()),
             {Tr("Automatique"), Tr("Matériel"), Tr("Logiciel")});
+        // The hardware decoder of the RK3566 hands the picture to the GPU as a
+        // dma-buf, with no copy on the CPU. It costs a little less power and
+        // stays on unless the display stack rejects the buffer.
+        toggle("Import direct (zéro copie)", &PlaybackPreferences::zero_copy, "Désactivé", "Activé");
+        choices.back().note = Tr("Décodeur matériel : importe l’image directement dans le GPU du RK3566, sans la "
+                                 "copier sur le processeur.");
+    }
     if (filter_choice)
         append("Filtre d’image", &PlaybackPreferences::filter,
             std::vector<PlaybackFilter>(Filters.begin(), Filters.end()),

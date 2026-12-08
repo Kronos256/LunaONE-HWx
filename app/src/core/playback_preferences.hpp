@@ -95,6 +95,9 @@ struct PlaybackPreferences
     // soon as it comes (slice threads only, no frame threading delay).
     bool deblocking = false;
     bool low_delay = false;
+    // RK3566: import the VPU's dma-buf straight into the GPU instead of copying
+    // each hardware-decoded picture on the CPU. Ignored on the software path.
+    bool zero_copy = true;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
