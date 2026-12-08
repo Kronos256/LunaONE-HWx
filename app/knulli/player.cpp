@@ -26,6 +26,7 @@ extern "C" {
 }
 
 #include <glob.h>
+#include <pthread.h>
 
 #include <algorithm>
 #include <array>
@@ -56,14 +57,84 @@ namespace
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-// A decoded picture in YUV 4:2:0: IYUV planes for the software decoder, or an
-// interleaved UV plane for the hardware decoder, as SDL's NV12 texture takes
-// it. The hardware path reads the decoder's NV12 frames through FFmpeg.
+class FramePool;
+
+// A decoded picture, held until the renderer has copied it into the video
+// texture. The software decoder's frame is only referenced; the VPU's DRM
+// PRIME frame is copied once into a reusable NV12 buffer, because reading the
+// dma-buf from the CPU is very slow (uncached memory): uploading straight
+// from it costs more than the copy. SDL then uploads the planes as they are.
 struct Picture
 {
+    AVFrame* frame = nullptr;
+    FramePool* pool = nullptr;
     int width = 0, height = 0;
     bool nv12 = false;
-    std::vector<std::uint8_t> y, u, v, uv;
+};
+
+// Destinations for av_hwframe_transfer_data. Reusing a few frames keeps the
+// copy out of freshly mapped pages, which would otherwise cost more than the
+// copy itself at sixty frames per second.
+class FramePool
+{
+  public:
+    ~FramePool()
+    {
+        for (auto& entry : frames_) av_frame_free(&entry.frame);
+    }
+
+    AVFrame* Acquire(int width, int height)
+    {
+        std::unique_lock lock(mutex_);
+        for (;;)
+        {
+            for (auto& entry : frames_)
+                if (!entry.busy && entry.frame->width == width && entry.frame->height == height)
+                {
+                    entry.busy = true;
+                    return entry.frame;
+                }
+            if (frames_.size() < kMaximum)
+            {
+                Entry entry;
+                entry.frame = av_frame_alloc();
+                if (!entry.frame) return nullptr;
+                entry.frame->format = AV_PIX_FMT_NV12;
+                entry.frame->width = width;
+                entry.frame->height = height;
+                if (av_frame_get_buffer(entry.frame, 0) < 0)
+                {
+                    av_frame_free(&entry.frame);
+                    return nullptr;
+                }
+                entry.busy = true;
+                frames_.push_back(entry);
+                return entry.frame;
+            }
+            released_.wait(lock);
+        }
+    }
+
+    void Release(AVFrame* frame)
+    {
+        {
+            std::lock_guard lock(mutex_);
+            for (auto& entry : frames_)
+                if (entry.frame == frame) entry.busy = false;
+        }
+        released_.notify_one();
+    }
+
+  private:
+    struct Entry
+    {
+        AVFrame* frame = nullptr;
+        bool busy = false;
+    };
+    static constexpr std::size_t kMaximum = 4;
+    std::mutex mutex_;
+    std::condition_variable released_;
+    std::vector<Entry> frames_;
 };
 
 int EnvironmentNumber(const char* name, int fallback)
@@ -278,6 +349,11 @@ class Decoder
     }
 
     std::uint64_t Decoded() const { return decoded_.load(); }
+    std::uint64_t Dropped() const { return dropped_.load(); }
+    // Time spent copying VPU frames out of their DMA buffers, and how many:
+    // the CPU cost of the hardware path.
+    std::uint64_t CopyMicroseconds() const { return copy_us_.load(); }
+    std::uint64_t Copies() const { return copies_.load(); }
     const char* Backend() const { return hardware_ ? "v4l2request" : "software"; }
 
   private:
@@ -413,7 +489,6 @@ class Decoder
         }
         avcodec_free_context(&previous);
         av_buffer_unref(&hw_device_);
-        av_frame_free(&software_frame_);
         av_frame_unref(frame_);
         return true;
     }
@@ -428,6 +503,9 @@ class Decoder
 
     void Run()
     {
+        // Name the thread so top and the per-thread counters show where the
+        // decoding and the DMA copies go.
+        pthread_setname_np(pthread_self(), "luna-decode");
         for (;;)
         {
             std::unique_lock lock(mutex_);
@@ -454,104 +532,116 @@ class Decoder
         }
     }
 
+    // Wraps a decoded frame. The VPU's DRM PRIME frame is copied once into a
+    // reused, cached NV12 frame: reading the dma-buf from the CPU is very slow
+    // (uncached memory), so uploading straight from it costs more than the
+    // copy. The software decoder's frames are only referenced.
     std::shared_ptr<Picture> MakePicture(AVFrame* decoded)
     {
-        AVFrame* source = decoded;
+        AVFrame* owned = nullptr;
+        FramePool* pool = nullptr;
+        const bool hardware_frame = static_cast<AVPixelFormat>(decoded->format) == AV_PIX_FMT_DRM_PRIME;
         int visible_width = decoded->width, visible_height = decoded->height;
-        // The V4L2 Request decoder returns DRM PRIME frames. Transfer the NV12
-        // picture to memory: a copy, but the decoding itself stays on the VPU.
-        if (static_cast<AVPixelFormat>(decoded->format) == AV_PIX_FMT_DRM_PRIME)
+        if (hardware_frame)
         {
-            if (!software_frame_ && !(software_frame_ = av_frame_alloc())) return nullptr;
-            av_frame_unref(software_frame_);
-            const int error = av_hwframe_transfer_data(software_frame_, decoded, 0);
+            // Transfer into the coded size: the copy compares dimensions with
+            // the source, and cropping to the visible size is only done when
+            // the texture is uploaded.
+            owned = pool_.Acquire(decoded->width, decoded->height);
+            if (!owned) return nullptr;
+            pool = &pool_;
+            const auto copy_started = Clock::now();
+            const int error = av_hwframe_transfer_data(owned, decoded, 0);
+            copy_us_ += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - copy_started)
+                            .count();
+            ++copies_;
             if (error < 0)
             {
+                pool_.Release(owned);
                 lunanx::LogRuntimeEvent("knulli", "hwdec_transfer_failed", ErrorText(error));
                 return nullptr;
             }
-            source = software_frame_;
             // The capture buffer is the coded size (1088 lines for a 1080p
             // stream); the codec's visible size is the one to show.
             if (context_->width > 0) visible_width = std::min(visible_width, context_->width);
             if (context_->height > 0) visible_height = std::min(visible_height, context_->height);
         }
-        const auto format = static_cast<AVPixelFormat>(source->format);
-        int width = std::min(source->width, visible_width);
-        int height = std::min(source->height, visible_height);
-        if (width < 2 || height < 2 || width > 4096 || height > 2304) return nullptr;
-        if (format == AV_PIX_FMT_NV12)
+        else
+        {
+            owned = av_frame_alloc();
+            if (!owned) return nullptr;
+            if (av_frame_ref(owned, decoded) < 0)
+            {
+                av_frame_free(&owned);
+                return nullptr;
+            }
+        }
+        const auto format = static_cast<AVPixelFormat>(owned->format);
+        int width = std::min(owned->width, visible_width);
+        int height = std::min(owned->height, visible_height);
+        if (width < 2 || height < 2 || width > 4096 || height > 2304)
+        {
+            if (pool) pool->Release(owned); else av_frame_free(&owned);
+            return nullptr;
+        }
+        bool nv12 = format == AV_PIX_FMT_NV12;
+        if (nv12)
         {
             // An NV12 texture has one sample per chroma pair: whole columns
             // and lines only, as the Hantro VPU produces even sizes.
             width &= ~1;
             height &= ~1;
         }
-        auto picture = std::make_shared<Picture>();
-        if (format == AV_PIX_FMT_NV12)
+        if (nv12 ? !nv12_textures_ : (format != AV_PIX_FMT_YUV420P && format != AV_PIX_FMT_YUVJ420P))
         {
-            const int chroma_height = height / 2;
-            picture->width = width;
-            picture->height = height;
-            picture->y.resize(static_cast<std::size_t>(width) * height);
-            for (int row = 0; row < height; ++row)
-                std::memcpy(picture->y.data() + static_cast<std::size_t>(row) * width,
-                            source->data[0] + static_cast<std::ptrdiff_t>(row) * source->linesize[0], width);
-            if (nv12_textures_)
-            {
-                picture->nv12 = true;
-                picture->uv.resize(static_cast<std::size_t>(width) * chroma_height);
-                for (int row = 0; row < chroma_height; ++row)
-                    std::memcpy(picture->uv.data() + static_cast<std::size_t>(row) * width,
-                                source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1], width);
-            }
-            else
-            {
-                // A software SDL renderer takes IYUV only: split the UV plane.
-                const int chroma_width = width / 2;
-                picture->u.resize(static_cast<std::size_t>(chroma_width) * chroma_height);
-                picture->v.resize(picture->u.size());
-                for (int row = 0; row < chroma_height; ++row)
-                {
-                    const std::uint8_t* line = source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1];
-                    for (int column = 0; column < chroma_width; ++column)
-                    {
-                        picture->u[static_cast<std::size_t>(row) * chroma_width + column] = line[2 * column];
-                        picture->v[static_cast<std::size_t>(row) * chroma_width + column] = line[2 * column + 1];
-                    }
-                }
-            }
-            return picture;
+            // A software SDL renderer takes IYUV only, and a rare 4:2:2 or
+            // 4:4:4 stream has to become 4:2:0: one conversion, then the
+            // planes go to SDL as they are.
+            AVFrame* converted = ConvertToIYUV(owned, width, height);
+            if (pool) pool->Release(owned); else av_frame_free(&owned);
+            if (!converted) return nullptr;
+            owned = converted;
+            pool = nullptr;
+            nv12 = false;
         }
-        const int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
+        auto picture = std::shared_ptr<Picture>(new Picture, [](Picture* picture) {
+            // The pooled NV12 frame goes back to the pool; anything else is
+            // freed normally.
+            if (picture->pool) picture->pool->Release(picture->frame);
+            else av_frame_free(&picture->frame);
+            delete picture;
+        });
+        picture->frame = owned;
+        picture->pool = pool;
         picture->width = width;
         picture->height = height;
-        picture->y.resize(static_cast<std::size_t>(width) * height);
-        picture->u.resize(static_cast<std::size_t>(chroma_width) * chroma_height);
-        picture->v.resize(picture->u.size());
-        if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P)
-        {
-            for (int row = 0; row < height; ++row)
-                std::memcpy(picture->y.data() + static_cast<std::size_t>(row) * width,
-                            source->data[0] + static_cast<std::ptrdiff_t>(row) * source->linesize[0], width);
-            for (int row = 0; row < chroma_height; ++row)
-            {
-                std::memcpy(picture->u.data() + static_cast<std::size_t>(row) * chroma_width,
-                            source->data[1] + static_cast<std::ptrdiff_t>(row) * source->linesize[1], chroma_width);
-                std::memcpy(picture->v.data() + static_cast<std::size_t>(row) * chroma_width,
-                            source->data[2] + static_cast<std::ptrdiff_t>(row) * source->linesize[2], chroma_width);
-            }
-        }
-        else
-        {
-            scale_ = sws_getCachedContext(scale_, width, height, format, width, height, AV_PIX_FMT_YUV420P,
-                                          SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-            if (!scale_) return nullptr;
-            std::uint8_t* planes[] = {picture->y.data(), picture->u.data(), picture->v.data()};
-            const int strides[] = {width, chroma_width, chroma_width};
-            sws_scale(scale_, source->data, source->linesize, 0, height, planes, strides);
-        }
+        picture->nv12 = nv12;
         return picture;
+    }
+
+    AVFrame* ConvertToIYUV(AVFrame* source, int width, int height)
+    {
+        AVFrame* converted = av_frame_alloc();
+        if (!converted) return nullptr;
+        converted->format = AV_PIX_FMT_YUV420P;
+        converted->width = width;
+        converted->height = height;
+        if (av_frame_get_buffer(converted, 0) < 0)
+        {
+            av_frame_free(&converted);
+            return nullptr;
+        }
+        scale_ = sws_getCachedContext(scale_, source->width, source->height,
+                                      static_cast<AVPixelFormat>(source->format), width, height,
+                                      AV_PIX_FMT_YUV420P, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+        if (!scale_)
+        {
+            av_frame_free(&converted);
+            return nullptr;
+        }
+        sws_scale(scale_, source->data, source->linesize, 0, source->height, converted->data,
+                  converted->linesize);
+        return converted;
     }
 
     bool DecodeUnit(const Unit& unit)
@@ -594,7 +684,14 @@ class Decoder
             hardware_failures_ = 0;
             ++decoded_;
             std::lock_guard lock(mutex_);
-            if (unit.generation == generation_) latest_ = std::move(picture);
+            if (unit.generation == generation_)
+            {
+                // The renderer only takes the newest picture, so one that is
+                // still waiting here when the next arrives is a skipped
+                // picture: count it rather than hide it.
+                if (latest_) ++dropped_;
+                latest_ = std::move(picture);
+            }
         }
         return true;
     }
@@ -603,7 +700,6 @@ class Decoder
     {
         if (scale_) sws_freeContext(scale_);
         scale_ = nullptr;
-        av_frame_free(&software_frame_);
         av_packet_free(&packet_);
         av_frame_free(&frame_);
         avcodec_free_context(&context_);
@@ -614,6 +710,7 @@ class Decoder
     AVFrame* frame_ = av_frame_alloc();
     AVPacket* packet_ = av_packet_alloc();
     SwsContext* scale_ {};
+    FramePool pool_;
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Unit> queue_;
@@ -623,6 +720,9 @@ class Decoder
     bool needs_idr_ = true, stopping_ = false;
     std::shared_ptr<Picture> latest_;
     std::atomic<std::uint64_t> decoded_ {0};
+    std::atomic<std::uint64_t> dropped_ {0};
+    std::atomic<std::uint64_t> copy_us_ {0};
+    std::atomic<std::uint64_t> copies_ {0};
     std::thread worker_;
     const bool nv12_textures_;
     bool deblocking_ = false, low_delay_ = false;
@@ -631,7 +731,6 @@ class Decoder
     int hardware_failures_ = 0;
     bool reopen_software_ = false;
     AVBufferRef* hw_device_ {};
-    AVFrame* software_frame_ {};
 };
 
 // Opus to SDL's audio output, with the same buffer as the Linux player.
@@ -1000,11 +1099,27 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     std::uint64_t shown = 0;
     bool launching = true, leaving = false, cancel_was_down = true;
     auto began = Clock::now(), next_launch_frame = Clock::now(), next_hud = Clock::now(), next_metrics = Clock::now();
+    // Presentation statistics, reset at each metrics line: the longest wait
+    // between two pictures (a visible stutter) and the average time SDL spent
+    // uploading a picture to the GPU.
+    auto last_picture = Clock::now();
+    int gap_max_ms = 0;
+    long long upload_us = 0;
+    int uploads = 0;
     std::string hud;
     const auto metrics_text = [&] {
         const auto counters = session.Stats();
+        const auto copies = decoder.Copies();
+        char copy_text[16];
+        std::snprintf(copy_text, sizeof copy_text, "%.2f",
+                      copies > 0 ? decoder.CopyMicroseconds() / 1000.0 / copies : 0.0);
         return std::string("backend=") + decoder.Backend() + " shown=" + std::to_string(shown) +
                " decoded=" + std::to_string(decoder.Decoded()) +
+               " dropped=" + std::to_string(decoder.Dropped()) +
+               " copy_ms=" + copy_text +
+               " gap_max_ms=" + std::to_string(gap_max_ms) +
+               " upload_ms=" + std::to_string(uploads > 0 ? upload_us / uploads / 1000 : 0) +
+               " video=" + std::to_string(video_width) + "x" + std::to_string(video_height) +
                " video_units=" + std::to_string(counters.video_units) +
                " audio_packets=" + std::to_string(counters.audio_packets) +
                " gamepad_changes=" + std::to_string(counters.gamepad_changes);
@@ -1193,12 +1308,19 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                 video_format = wanted_format;
                 if (!video) throw std::runtime_error(std::string("SDL: ") + SDL_GetError());
             }
+            const auto upload_started = Clock::now();
+            // The frames hold their planes as decoded: NV12 straight from the
+            // VPU's mapped buffer, or the software decoder's 4:2:0 planes.
             if (picture->nv12)
-                SDL_UpdateNVTexture(video, nullptr, picture->y.data(), picture->width, picture->uv.data(),
-                                    picture->width);
+                SDL_UpdateNVTexture(video, nullptr, picture->frame->data[0], picture->frame->linesize[0],
+                                    picture->frame->data[1], picture->frame->linesize[1]);
             else
-                SDL_UpdateYUVTexture(video, nullptr, picture->y.data(), picture->width, picture->u.data(),
-                                     (picture->width + 1) / 2, picture->v.data(), (picture->width + 1) / 2);
+                SDL_UpdateYUVTexture(video, nullptr, picture->frame->data[0], picture->frame->linesize[0],
+                                     picture->frame->data[1], picture->frame->linesize[1],
+                                     picture->frame->data[2], picture->frame->linesize[2]);
+            upload_us +=
+                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - upload_started).count();
+            ++uploads;
             launching = false;
             SDL_SetRenderDrawColor(screen.renderer, 0, 0, 0, 255);
             SDL_RenderClear(screen.renderer);
@@ -1209,6 +1331,11 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             picture_place = target;
             SDL_RenderCopy(screen.renderer, video, nullptr, &target);
             ++shown;
+            if (shown > 1)
+                gap_max_ms = std::max(gap_max_ms,
+                                      static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          now - last_picture).count()));
+            last_picture = now;
             // The counters also go to the journal while the game runs, so a
             // game that is killed or crashes still leaves proof of the decoder
             // that produced the pictures. `backend` alone only says which
@@ -1217,6 +1344,9 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             {
                 lunanx::LogRuntimeEvent("knulli", "stream_metrics", metrics_text());
                 next_metrics = now + 10s;
+                gap_max_ms = 0;
+                upload_us = 0;
+                uploads = 0;
             }
             overlay.Sample({session.Stats().received_bytes, shown});
             if (overlay.Visible())
