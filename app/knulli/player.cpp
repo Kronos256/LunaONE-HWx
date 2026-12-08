@@ -397,18 +397,25 @@ class Decoder
         if (!hardware_) return;
         if (!fatal && decoded_.load() > 0 && ++hardware_failures_ < 3) return;
         lunanx::LogRuntimeEvent("knulli", "hwdec_fallback", reason);
+        ReopenSoftware();
+    }
+
+    // Opens the software decoder in place of the current one, keeping the old
+    // context until the new one is ready. The next packet must be a key frame.
+    bool ReopenSoftware()
+    {
         AVCodecContext* previous = context_;
         context_ = nullptr;
         if (!OpenSoftware(true))
         {
             context_ = previous;
-            return;
+            return false;
         }
         avcodec_free_context(&previous);
         av_buffer_unref(&hw_device_);
         av_frame_free(&software_frame_);
         av_frame_unref(frame_);
-        avcodec_flush_buffers(context_);
+        return true;
     }
 
     void ResetQueue()
@@ -430,6 +437,11 @@ class Decoder
             queue_.pop_front();
             queued_bytes_ -= unit.bytes.size();
             lock.unlock();
+            // The hardware was dropped silently at the first packet (see
+            // DecodeUnit): take the software options on a key frame, so the
+            // pictures never stop and the rest of the game gets the threads.
+            if (reopen_software_ && lunanx::video::IsH264Keyframe(unit.bytes) && ReopenSoftware())
+                reopen_software_ = false;
             if (unit.reset) avcodec_flush_buffers(context_);
             bool decoded = false;
             try { decoded = DecodeUnit(unit); }
@@ -562,6 +574,17 @@ class Decoder
                 HardwareFailed("receive_frame " + ErrorText(error));
                 return false;
             }
+            // FFmpeg's get_format() retries without the hwaccel when its init
+            // fails, and then decodes in software in this very context. The
+            // backend would be a lie, and the fallback policy would never run:
+            // say it, and let Run() take the software options at the next key
+            // frame while the current pictures keep coming.
+            if (hardware_ && static_cast<AVPixelFormat>(frame_->format) != AV_PIX_FMT_DRM_PRIME)
+            {
+                lunanx::LogRuntimeEvent("knulli", "hwdec_unavailable", "hwaccel_init_failed");
+                hardware_ = false;
+                reopen_software_ = true;
+            }
             auto picture = MakePicture(frame_);
             if (!picture)
             {
@@ -606,6 +629,7 @@ class Decoder
     int threads_ = 3;
     std::atomic<bool> hardware_ {false};
     int hardware_failures_ = 0;
+    bool reopen_software_ = false;
     AVBufferRef* hw_device_ {};
     AVFrame* software_frame_ {};
 };
