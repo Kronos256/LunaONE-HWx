@@ -525,10 +525,12 @@ std::uint64_t GameKeyboardRevision()
     return active_session ? active_session->KeyboardRevision() : 0;
 }
 
-bool TapGameKeyboard(float x, float y, float width, float height, float max_unit)
+bool TouchGameKeyboard(int phase, std::uint64_t finger, float x, float y, float width, float height, float max_unit)
 {
+    using Touch = lunanx::LunaStreamSession::KeyboardTouch;
+    static constexpr Touch kPhases[] = {Touch::Down, Touch::Move, Touch::Up, Touch::Cancel};
     std::lock_guard lock(session_mutex);
-    return active_session && active_session->TapKeyboard(x, y, width, height, max_unit);
+    return active_session && active_session->TouchKeyboard(kPhases[phase & 3], finger, x, y, width, height, max_unit);
 }
 
 void ToggleGameKeyboard()

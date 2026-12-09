@@ -386,6 +386,26 @@ class KeyboardCanvas
         if (fill >> 24) canvas_.FillRoundRect(box, radius, fill, 1);
         if ((stroke >> 24) && line > 0) canvas_.StrokeRoundRect(box, radius, line, stroke, 1);
     }
+    void Polygon(const std::vector<float>& points, std::uint32_t fill, std::uint32_t stroke, float line)
+    {
+        std::vector<float> moved(points);
+        for (std::size_t i = 0; i + 1 < moved.size(); i += 2)
+        {
+            moved[i] -= dx_;
+            moved[i + 1] -= dy_;
+        }
+        if (fill >> 24) canvas_.FillPolygon(moved, fill);
+        if ((stroke >> 24) && line > 0)
+            for (std::size_t i = 0, corners = moved.size() / 2; i < corners; ++i)
+            {
+                const std::size_t j = (i + 1) % corners;
+                canvas_.Line(moved[i * 2], moved[i * 2 + 1], moved[j * 2], moved[j * 2 + 1], line, stroke);
+            }
+    }
+    void Line(float x1, float y1, float x2, float y2, std::uint32_t color, float line)
+    {
+        if ((color >> 24) && line > 0) canvas_.Line(x1 - dx_, y1 - dy_, x2 - dx_, y2 - dy_, line, color);
+    }
     float TextWidth(const std::string& text, float size) { return fonts_.Width(text, size, lunanx::ui::Font::Bold); }
     void Text(const std::string& text, float x, float y, float size, std::uint32_t color)
     {
@@ -770,8 +790,13 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
             keyboard_shown = false;
             if (keyboard)
             {
+                // Drawn solid on its own texture, which the opacity setting
+                // then fades as a whole; its letters a little less.
+                auto solid = *keyboard;
+                solid.opacity = 1;
                 const auto layout = lunanx::ui::LayoutGameKeyboard(keyboard->rows, static_cast<float>(width),
-                                                                   static_cast<float>(height));
+                                                                   static_cast<float>(height), 76, keyboard->scale,
+                                                                   keyboard->place);
                 keyboard_place = {static_cast<int>(layout.left), static_cast<int>(layout.top),
                                   static_cast<int>(std::ceil(layout.width)), static_cast<int>(std::ceil(layout.height))};
                 if (keyboard_place.w > 0 && keyboard_place.h > 0)
@@ -780,9 +805,12 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
                     panel.Clear(lunanx::ui::keyboard_paint::kPanel | 0xff000000u);
                     KeyboardCanvas paint(panel, screen.fonts, static_cast<float>(keyboard_place.x),
                                          static_cast<float>(keyboard_place.y));
-                    lunanx::ui::PaintGameKeyboard(paint, *keyboard, static_cast<float>(width), static_cast<float>(height));
+                    lunanx::ui::PaintGameKeyboard(paint, solid, static_cast<float>(width), static_cast<float>(height));
                     keyboard_shown = keyboard_texture.Upload(screen.renderer, panel);
-                    if (keyboard_shown) SDL_SetTextureAlphaMod(keyboard_texture.texture, 235);
+                    const float fade = 0.3f + 0.7f * std::clamp(keyboard->opacity, 0.0f, 1.0f);
+                    if (keyboard_shown)
+                        SDL_SetTextureAlphaMod(keyboard_texture.texture,
+                                               static_cast<Uint8>(std::lround(235 * fade)));
                 }
             }
         }

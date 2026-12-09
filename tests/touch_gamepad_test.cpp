@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <string>
 #include <tuple>
+#include <vector>
 
 using namespace lunanx::input;
 
@@ -328,14 +329,23 @@ int main()
         assert(edit.Begin(2, toggle_shape.x, toggle_shape.y, 20.0));
         assert(!edit.Hold(20.4) && edit.Hold(20.7) && edit.Editing());
         assert(edit.End(2, 21.0) == TouchEvent::None && edit.Editing());
-        assert(edit.Hits(422, 200) && edit.Begin(3, 422, 200, 22.0));
+        assert(edit.Hits(422, 330) && edit.Begin(3, 422, 330, 22.0));
         edit.End(3);
         // Every control shows, show/hide and « ABC » too (to be moved), and
         // the editor's buttons.
         auto shapes = edit.Shapes();
         assert(std::ranges::count_if(shapes, [](const auto& s) { return s.kind == TouchShape::Kind::Toggle; }) == 1);
         assert(std::ranges::count_if(shapes, [](const auto& s) { return s.label == "ABC"; }) == 1);
-        assert(std::ranges::count_if(shapes, [](const auto& s) { return s.role != TouchShape::Role::Control; }) == 10);
+        // The card: its help, the size and opacity rows (− , track, +),
+        // its own − and +, Reset and Done.
+        const auto count = [&](TouchShape::Kind kind, const char* label) {
+            return std::ranges::count_if(shapes, [&](const auto& s) {
+                return s.role != TouchShape::Role::Control && s.kind == kind && s.label == label;
+            });
+        };
+        assert(count(TouchShape::Kind::Circle, "−") == 4 && count(TouchShape::Kind::Circle, "+") == 4);
+        assert(count(TouchShape::Kind::Slider, "") == 2 && count(TouchShape::Kind::Panel, "") >= 2);
+        assert(std::ranges::count_if(shapes, [](const auto& s) { return s.role != TouchShape::Role::Control; }) == 27);
         // The editor's buttons stay clear of the controls, on a phone either
         // way round and on a tablet.
         for (const auto& [w, h, l, t, r, b, max] : {std::tuple {844.f, 390.f, 47.f, 0.f, 47.f, 21.f, 4.2f},
@@ -380,10 +390,21 @@ int main()
         edit.End(5);
         edit.End(4);
         // − then takes it down by tens: 200 → 190.
-        const auto tool = [&](const char* label) {
-            const auto all = edit.Shapes();
-            return *std::ranges::find_if(all, [&](const auto& s) { return s.role != TouchShape::Role::Control && s.label == label; });
+        // The editor's buttons of that label, the card's own small − and + left out.
+        const auto tools = [&](const char* label) {
+            std::vector<TouchShape> found;
+            float largest = 0;
+            for (const auto& s : edit.Shapes())
+                if (s.role != TouchShape::Role::Control && s.label == label)
+                {
+                    found.push_back(s);
+                    largest = std::max(largest, s.w);
+                }
+            std::erase_if(found, [&](const auto& s) { return s.w < largest - 0.01f; });
+            assert(!found.empty());
+            return found;
         };
+        const auto tool = [&](const char* label) { return tools(label).front(); };
         // The size (0) or opacity (1) shown between − and +, and its buttons.
         const auto value = [&](int row) {
             const auto all = edit.Shapes();
@@ -395,15 +416,7 @@ int main()
             assert(false);
             return std::string();
         };
-        const auto button = [&](const char* label, int row) {
-            const auto all = edit.Shapes();
-            int seen = 0;
-            for (const auto& s : all)
-                if (s.role != TouchShape::Role::Control && s.label == label && seen++ == row)
-                    return s;
-            assert(false);
-            return all.front();
-        };
+        const auto button = [&](const char* label, int row) { return tools(label).at(row); };
         auto minus = tool("−");
         assert(edit.Begin(6, minus.x, minus.y) && edit.End(6) == TouchEvent::None);
         assert(std::abs(Labelled(edit, "A").w - moved_a.w * 1.9f) < 0.01f && value(0) == "190 %");
@@ -589,12 +602,18 @@ int main()
         const auto abc = Labelled(top, "ABC");
         const auto toggle = top.Shapes().back();
         top.StartEditing();
-        // The editor's button labelled `french` (or `english`), the row-th of them.
+        // The editor's button labelled `french` (or `english`), the row-th of
+        // them, the card's own small − and + left out.
         const auto press = [&](const char* french, const char* english, int row, std::uint64_t finger) {
             const auto all = top.Shapes();
+            float largest = 0;
+            for (const auto& s : all)
+                if (s.role != TouchShape::Role::Control && (s.label == french || s.label == english))
+                    largest = std::max(largest, s.w);
             int seen = 0;
             for (const auto& s : all)
-                if (s.role != TouchShape::Role::Control && (s.label == french || s.label == english) && seen++ == row)
+                if (s.role != TouchShape::Role::Control && (s.label == french || s.label == english) &&
+                    s.w > largest - 0.01f && seen++ == row)
                 {
                     assert(top.Begin(finger, s.x, s.y));
                     return top.End(finger);

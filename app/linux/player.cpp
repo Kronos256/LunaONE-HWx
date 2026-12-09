@@ -498,6 +498,9 @@ bool FromTouchScreen(GdkEvent* event)
     return device && gdk_device_get_source(device) == GDK_SOURCE_TOUCHSCREEN;
 }
 
+// The mouse, as a finger on the on-screen keyboard.
+constexpr std::uint64_t kMouseFinger = ~std::uint64_t{0};
+
 struct Presentation
 {
     GtkWidget* window; GtkWidget* video; GtkWidget* hud; GtkWidget* status;
@@ -533,8 +536,11 @@ struct Presentation
     std::set<GdkEventSequence*> touch_fingers;
     GdkEventSequence* mouse_finger = nullptr;
     std::atomic<bool> pad_connected{false};
-    // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2).
+    // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2),
+    // whether it shows, the fingers on it, and the left button held on it.
     std::uint64_t keyboard_revision = 0;
+    bool keyboard_shown = false, keyboard_click = false;
+    std::set<GdkEventSequence*> keyboard_fingers;
     // The game's pointer (null when it hides it), the revision and scale it
     // was made for, and what the picture shows: 0 the arrow, 1 nothing, 2 it.
     std::shared_ptr<GdkCursor> game_cursor;
@@ -896,15 +902,31 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         if (!player.touch) return FALSE;
         const auto finger = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(event->sequence));
         const bool owned = player.touch_fingers.count(event->sequence) != 0;
+        const auto x = static_cast<float>(event->x), y = static_cast<float>(event->y);
+        const auto width = static_cast<float>(gtk_widget_get_allocated_width(widget));
+        const auto height = static_cast<float>(gtk_widget_get_allocated_height(widget));
+        using KeyboardTouch = lunanx::LunaStreamSession::KeyboardTouch;
+        // A finger on the on-screen keyboard is its own until it lifts.
+        if (player.keyboard_fingers.count(event->sequence) && event->type != GDK_TOUCH_BEGIN)
+        {
+            const auto phase = event->type == GDK_TOUCH_UPDATE ? KeyboardTouch::Move
+                               : event->type == GDK_TOUCH_END  ? KeyboardTouch::Up
+                                                               : KeyboardTouch::Cancel;
+            player.session.TouchKeyboard(phase, finger, x, y, width, height);
+            if (phase != KeyboardTouch::Move) player.keyboard_fingers.erase(event->sequence);
+            gtk_widget_queue_draw(widget);
+            return TRUE;
+        }
         switch (event->type)
         {
         case GDK_TOUCH_BEGIN:
             if (!player.Playing()) return TRUE;
-            // A finger on the on-screen keyboard types its key.
-            if (player.session.TapKeyboard(static_cast<float>(event->x), static_cast<float>(event->y),
-                                           static_cast<float>(gtk_widget_get_allocated_width(widget)),
-                                           static_cast<float>(gtk_widget_get_allocated_height(widget))))
+            // A finger on the on-screen keyboard: a key types as it lands.
+            if (player.session.TouchKeyboard(KeyboardTouch::Down, finger, x, y, width, height))
+            {
+                player.keyboard_fingers.insert(event->sequence);
                 break;
+            }
             LayoutTouch(player);
             if (player.touch->Begin(finger, static_cast<float>(event->x), static_cast<float>(event->y)))
                 player.touch_fingers.insert(event->sequence);
@@ -945,10 +967,18 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         gtk_widget_queue_draw(widget);
         return TRUE;
     })), &state);
-    g_signal_connect(canvas, "motion-notify-event", G_CALLBACK((+[](GtkWidget*, GdkEventMotion* event, gpointer data) -> gboolean {
+    g_signal_connect(canvas, "motion-notify-event", G_CALLBACK((+[](GtkWidget* widget, GdkEventMotion* event, gpointer data) -> gboolean {
         auto& player = *static_cast<Presentation*>(data);
         // The fingers are read as touches.
         if (player.touch && FromTouchScreen(reinterpret_cast<GdkEvent*>(event))) return TRUE;
+        if (player.keyboard_click)
+        {
+            player.session.TouchKeyboard(lunanx::LunaStreamSession::KeyboardTouch::Move, kMouseFinger,
+                                         static_cast<float>(event->x), static_cast<float>(event->y),
+                                         static_cast<float>(gtk_widget_get_allocated_width(widget)),
+                                         static_cast<float>(gtk_widget_get_allocated_height(widget)));
+            return TRUE;
+        }
         const double dx = player.have_mouse ? event->x - player.mouse_x : 0;
         const double dy = player.have_mouse ? event->y - player.mouse_y : 0;
         player.mouse_x = event->x;
@@ -961,13 +991,28 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
                                        x_percent, y_percent);
         return TRUE;
     })), &state);
-    const auto button = +[](GtkWidget*, GdkEventButton* event, gpointer data) -> gboolean {
+    const auto button = +[](GtkWidget* widget, GdkEventButton* event, gpointer data) -> gboolean {
         auto& player = *static_cast<Presentation*>(data);
         // The fingers are read as touches.
         if (player.touch && FromTouchScreen(reinterpret_cast<GdkEvent*>(event))) return TRUE;
         // GTK repeats double and triple clicks as extra events: the game counts clicks itself.
         if (!player.Playing() || (event->type != GDK_BUTTON_PRESS && event->type != GDK_BUTTON_RELEASE)) return FALSE;
         const bool down = event->type == GDK_BUTTON_PRESS;
+        // The left button on the on-screen keyboard: its keys, − and +, held
+        // 3 s to move it. The game gets none of it.
+        if (event->button == 1 && ((down && !player.captured && player.keyboard_shown) || (!down && player.keyboard_click)))
+        {
+            using KeyboardTouch = lunanx::LunaStreamSession::KeyboardTouch;
+            const bool hit = player.session.TouchKeyboard(
+                down ? KeyboardTouch::Down : KeyboardTouch::Up, kMouseFinger, static_cast<float>(event->x),
+                static_cast<float>(event->y), static_cast<float>(gtk_widget_get_allocated_width(widget)),
+                static_cast<float>(gtk_widget_get_allocated_height(widget)));
+            if (!down || hit)
+            {
+                player.keyboard_click = down;
+                return TRUE;
+            }
+        }
         // A game with a captured mouse takes it back with the click.
         if (down && player.session.PointerRelative() && !player.captured)
         {
@@ -1140,12 +1185,14 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             player.focused = focused;
             const bool relative = player.session.PointerRelative();
             if (!relative) player.freed = player.grab_refused = false;
-            Capture(player, focused && relative && !player.freed && player.Playing());
+            // The on-screen keyboard frees the mouse, to click its keys.
+            Capture(player, focused && relative && !player.freed && player.Playing() && !player.keyboard_shown);
             UpdateCursor(player);
         }
         if (const auto revision = player.session.KeyboardRevision(); revision != player.keyboard_revision)
         {
             player.keyboard_revision = revision;
+            player.keyboard_shown = player.session.Keyboard().has_value();
             gtk_widget_queue_draw(player.video);
         }
         if (player.touch)

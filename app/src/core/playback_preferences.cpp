@@ -101,6 +101,9 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(TouchButtonOpacities, settings.touch_toggle_opacity) &&
            Contains(TouchButtonOpacities, settings.keyboard_button_opacity) && Contains(TextSizes, settings.text_size) &&
            Contains(Sensitivities, settings.mouse_sensitivity) && Contains(Sensitivities, settings.stick_sensitivity) &&
+           Contains(KeyboardSizes, settings.keyboard_size) && Contains(KeyboardOpacities, settings.keyboard_opacity) &&
+           settings.keyboard_x >= 0 && settings.keyboard_x <= 100 && settings.keyboard_y >= 0 &&
+           settings.keyboard_y <= 100 &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
            (settings.language.empty() || IsSupportedUiLanguage(settings.language)) &&
            (settings.market.empty() || std::ranges::any_of(markets, [&](const auto& market) {
@@ -286,6 +289,16 @@ PlaybackPreferences LoadPlaybackPreferences()
                             int mouse = 0, stick = 0;
                             if (file >> mouse && Contains(Sensitivities, mouse)) extended.mouse_sensitivity = mouse;
                             if (file >> stick && Contains(Sensitivities, stick)) extended.stick_sensitivity = stick;
+                            // Then the on-screen keyboard's size, opacity and place.
+                            int size = 0, opacity = 0, x = -1, y = -1;
+                            if (file >> size && Contains(KeyboardSizes, size)) extended.keyboard_size = size;
+                            if (file >> opacity && Contains(KeyboardOpacities, opacity))
+                                extended.keyboard_opacity = opacity;
+                            if (file >> x >> y && x >= 0 && x <= 100 && y >= 0 && y <= 100)
+                            {
+                                extended.keyboard_x = x;
+                                extended.keyboard_y = y;
+                            }
                         }
                         else
                         {
@@ -323,7 +336,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
              << static_cast<int>(settings.keyboard_mode) << ' ' << kVideoTuningDefaults << ' '
-             << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << '\n';
+             << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.keyboard_size << ' '
+             << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -507,12 +521,30 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         group("Manette tactile");
     }
     toggle("Clavier virtuel", &PlaybackPreferences::virtual_keyboard, "Désactivé", "Activé");
+    choices.back().note = Tr("Le clavier violet, pour écrire dans les jeux avec la manette, les doigts ou la souris. "
+                             "Maintiens 3 secondes sa ligne de texte ou son bord pour le déplacer.");
     if (touch_choice)
     {
         // « ABC » on the touch controller: hidden, L1 + L2 + R1 + R2 still
-        // opens the keyboard; down to 0 %, it is out of sight but still there.
+        // opens the keyboard. Its opacity is set in the controller's editor.
         toggle("Bouton du clavier virtuel", &PlaybackPreferences::keyboard_button, "Masqué", "Affiché");
-        numbers("Opacité du bouton Clavier", &PlaybackPreferences::keyboard_button_opacity, TouchButtonOpacities, " %");
+    }
+    // Its size and opacity, also changed in the game; the place it was moved
+    // to, which the usual one replaces.
+    numbers("Taille du clavier virtuel", &PlaybackPreferences::keyboard_size, KeyboardSizes, " %");
+    choices.back().note = Tr("Plus petit, le jeu se voit davantage au-dessus.");
+    numbers("Opacité du clavier virtuel", &PlaybackPreferences::keyboard_opacity, KeyboardOpacities, " %");
+    choices.back().note = Tr("Le jeu se voit à travers ; les lettres des touches restent lisibles.");
+    {
+        const PlaybackPreferences defaults;
+        const bool moved = settings.keyboard_x != defaults.keyboard_x || settings.keyboard_y != defaults.keyboard_y;
+        choices.push_back({section, Tr("Position du clavier virtuel"), {Tr("D’origine"), Tr("Personnalisée")},
+            moved ? 1u : 0u, [](PlaybackPreferences& value, std::size_t index) {
+                if (index != 0) return;
+                const PlaybackPreferences usual;
+                value.keyboard_x = usual.keyboard_x;
+                value.keyboard_y = usual.keyboard_y;
+            }});
     }
     group("Clavier virtuel");
 

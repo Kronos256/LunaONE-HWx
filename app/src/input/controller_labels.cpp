@@ -36,11 +36,11 @@ ControllerFamily ControllerFamilyFromVendor(unsigned vendor_id)
 
 std::string PadButtonName(ControllerFamily family, PadButton button)
 {
-    // A B X Y, shoulders, triggers, stick buttons, menu.
-    static constexpr std::array<const char*, 11> xbox{"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "☰"};
-    static constexpr std::array<const char*, 11> playstation{"✕", "○", "□", "△", "L1", "R1", "L2", "R2", "L3", "R3",
-                                                             "Options"};
-    static constexpr std::array<const char*, 11> nintendo{"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "+"};
+    // A B X Y, shoulders, triggers, stick buttons, menu, view.
+    static constexpr std::array<const char*, 12> xbox{"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "☰", "View"};
+    static constexpr std::array<const char*, 12> playstation{"✕", "○", "□", "△", "L1", "R1", "L2", "R2", "L3", "R3",
+                                                             "Options", "Share"};
+    static constexpr std::array<const char*, 12> nintendo{"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "+", "−"};
     const auto& names = family == ControllerFamily::PlayStation ? playstation
                       : family == ControllerFamily::Nintendo    ? nintendo
                                                                 : xbox;

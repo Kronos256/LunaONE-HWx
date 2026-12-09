@@ -37,8 +37,9 @@ std::shared_ptr<const lunanx::input::CursorImage> GameCursor();
 // nothing outside a game or while it is closed.
 std::optional<lunanx::ui::GameKeyboardView> GameKeyboard(lunanx::input::ControllerFamily family);
 std::uint64_t GameKeyboardRevision();
-// A finger on it, in the player's pixels. False when it is not on the keyboard.
-bool TapGameKeyboard(float x, float y, float width, float height, float max_unit);
+// A finger or a click on it, in the player's pixels: phase 0 lands (false
+// when not on the keyboard), 1 moves, 2 lifts, 3 taken by the system.
+bool TouchGameKeyboard(int phase, std::uint64_t finger, float x, float y, float width, float height, float max_unit);
 // « ABC » on the on-screen controller: opens or closes it.
 void ToggleGameKeyboard();
 void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANativeWindow* surface,

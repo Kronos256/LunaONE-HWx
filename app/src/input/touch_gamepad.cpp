@@ -7,6 +7,7 @@
 #include <charconv>
 #include <climits>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <string_view>
 
@@ -90,6 +91,10 @@ bool Hideable(int group)
 constexpr int kEditorButtonOpacity = 30;
 // Layouts saved before V1.3 moved and hid A, B, X and Y together, as "abxy".
 constexpr std::string_view kLegacyFace = "abxy";
+// The editor's card, in a saved layout: its place, and its size and opacity.
+constexpr std::string_view kCard = "card";
+constexpr std::string_view kCardSize = "cardsize=", kCardFade = "cardfade=";
+constexpr int kCardMinSize = 50, kCardMinOpacity = 20;
 // A part is a fifth to twice its usual size.
 constexpr int kMinScale = 20, kMaxScale = 200;
 
@@ -205,6 +210,8 @@ void TouchGamepad::LoadLayout(const std::string& text)
 {
     static_assert(sizeof(hidden_) / sizeof(hidden_[0]) == kGroups.size());
     custom_.clear();
+    card_.clear();
+    card_size_ = card_opacity_ = 100;
     hidden_.fill(false);
     std::string_view rest = text;
     while (!rest.empty())
@@ -230,6 +237,17 @@ void TouchGamepad::LoadLayout(const std::string& text)
             }
             continue;
         }
+        // "cardsize=80", "cardfade=60": the editor's card.
+        if (entry.starts_with(kCardSize) || entry.starts_with(kCardFade))
+        {
+            const bool size = entry.starts_with(kCardSize);
+            bool ok = true;
+            const int value = Number(entry.substr(size ? kCardSize.size() : kCardFade.size()),
+                                     size ? kCardMinSize : kCardMinOpacity, 100, ok);
+            if (ok)
+                (size ? card_size_ : card_opacity_) = value;
+            continue;
+        }
         // "w-dpad=2100,4500,120": orientation, part, then x, y and size.
         const auto equals = entry.find('=');
         if (equals == std::string_view::npos || equals < 3 || (entry[0] != 'w' && entry[0] != 't') || entry[1] != '-')
@@ -237,7 +255,7 @@ void TouchGamepad::LoadLayout(const std::string& text)
         // "abxy" stays as it is until Arrange shares it out between the
         // four buttons.
         const auto part = entry.substr(2, equals - 2);
-        if (std::ranges::find(kGroups, part) == kGroups.end() && part != kLegacyFace)
+        if (std::ranges::find(kGroups, part) == kGroups.end() && part != kLegacyFace && part != kCard)
             continue;
         const auto values = entry.substr(equals + 1);
         const auto first = values.find(',');
@@ -250,7 +268,7 @@ void TouchGamepad::LoadLayout(const std::string& text)
         placement.y = Number(values.substr(first + 1, second - first - 1), 0, 10000, ok);
         placement.scale = Number(values.substr(second + 1), kMinScale, kMaxScale, ok);
         if (ok)
-            custom_[std::string(entry.substr(0, equals))] = placement;
+            (part == kCard ? card_ : custom_)[std::string(entry.substr(0, equals))] = placement;
     }
     fingers_.clear();
     if (laid_out_)
@@ -273,6 +291,13 @@ std::string TouchGamepad::SaveLayout() const
             hidden += (hidden.empty() ? "" : ",") + std::string(kGroups[group]);
     if (!hidden.empty())
         text += (text.empty() ? "hide=" : ";hide=") + hidden;
+    for (const auto& [key, placement] : card_)
+        text += (text.empty() ? "" : ";") + key + '=' + std::to_string(placement.x) + ',' +
+                std::to_string(placement.y) + ",100";
+    if (card_size_ != 100)
+        text += (text.empty() ? "" : ";") + std::string(kCardSize) + std::to_string(card_size_);
+    if (card_opacity_ != 100)
+        text += (text.empty() ? "" : ";") + std::string(kCardFade) + std::to_string(card_opacity_);
     return text;
 }
 
@@ -424,54 +449,134 @@ void TouchGamepad::Arrange()
     };
     if (editing_)
     {
-        // The editor: two lines of help, − size +, − opacity +, then Reset and
-        // Done, at the usual size whatever the size setting. At the top of the
-        // screen when the controls leave room above them (a tablet, a phone
-        // held upright), otherwise between the two halves, under the shoulder
-        // buttons.
-        // With a part selected, the last row hides or shows it; otherwise it
-        // resets everything. Show/hide and « ABC » selected, the opacity row
-        // is theirs.
+        // The editor, a card in the purple keyboard's colours over a veil:
+        // what to do; Size and Opacity, each with − , a track a finger slides
+        // along, + and the value; then Reset and Done. At the usual size
+        // whatever the size setting. At the top of the screen when the
+        // controls leave room above them (a tablet, a phone held upright),
+        // otherwise between the two halves, under the shoulder buttons.
+        // With a part selected, Size is its own and the last row hides or
+        // shows it; show/hide and « ABC » selected, Opacity is theirs.
         const bool part = selected_ >= 0;
         const auto reset = part ? Tr(hidden_[static_cast<std::size_t>(selected_)] ? "Afficher" : "Masquer")
                                 : Tr("Réinitialiser");
         const auto done = Tr("Terminé");
         const int percent = selected_ < 0 ? size_ : PlacementOf(selected_).scale;
+        const bool own_opacity = selected_ == kGroupToggle || selected_ == kGroupKeyboard;
         const int shown_opacity = selected_ == kGroupToggle     ? toggle_opacity_
                                   : selected_ == kGroupKeyboard ? keyboard_opacity_
                                                                 : opacity_;
+        // How far along its choices a value is.
+        const auto along = [](const auto& steps, int value) {
+            const auto at = std::ranges::find(steps, value) - steps.begin();
+            return at < static_cast<std::ptrdiff_t>(steps.size())
+                       ? static_cast<float>(at) / static_cast<float>(steps.size() - 1)
+                       : 0.5f;
+        };
+        const float size_value = part ? static_cast<float>(percent - kMinScale) / (kMaxScale - kMinScale)
+                                      : along(kTouchSizes, size_);
+        const float opacity_value = own_opacity ? along(kTouchButtonOpacities, shown_opacity)
+                                                : along(kTouchOpacities, opacity_);
         const auto width_of = [](const std::string& label) { return std::clamp(Characters(label) * 2.4f + 9, 22.0f, 48.0f); };
         const float reset_width = width_of(reset), done_width = width_of(done);
-        // As wide whichever label the last row shows, so that the panel keeps
+        // As wide whichever label the last row shows, so that the card keeps
         // its size when a part is selected.
         const float first_width = std::max({width_of(Tr("Réinitialiser")), width_of(Tr("Masquer")), width_of(Tr("Afficher"))});
-        const float widest = std::max(12 + 30 + 12 + 2 * 4.0f, first_width + done_width + 3);
-        // Above, it starts under show/hide and « ABC ».
-        const bool above = band - top >= 61 * base;
-        const float room = above ? right - left : right - left - 2 * 62 * unit;
-        const float t = std::clamp(room / (widest + 4), 0.5f, base);
-        const float top_of = above ? top + 11 * base : band + 17 * unit;
-        const auto line = [&](float at, const char* french) {
-            tool(Control::None, Kind::Text, centre, top_of + at * t, std::max(room, 60 * t) - 2 * t, 3.4f * t, Tr(french), 0,
+        const float widest = std::max(62.0f, first_width + done_width + 3);
+        // Above, it starts under show/hide and « ABC ». Where the controls
+        // are at their usual size, so that the card stays put while the
+        // size changes; a finger held 3 s on it moves it (card_).
+        const float usual_band = bottom - 100 * base;
+        const bool above = usual_band - top >= 68 * base;
+        const float room = above ? right - left : right - left - 2 * 62 * base;
+        // Its own size shrinks it from there.
+        const float t = std::clamp(room / (widest + 4), 0.5f, base) * static_cast<float>(card_size_) / 100;
+        const float card_width = (widest + 4) * t, card_height = 54 * t;
+        float card_x = centre, card_y = (above ? top + 11 * base : usual_band + 17 * base) + card_height / 2;
+        if (const auto moved = card_.find(std::string(Wide() ? "w-" : "t-") + std::string(kCard)); moved != card_.end())
+        {
+            card_x = left + (right - left) * static_cast<float>(moved->second.x) / 10000;
+            card_y = top + (bottom - top) * static_cast<float>(moved->second.y) / 10000;
+        }
+        // Whole on the screen.
+        card_x = std::clamp(card_x, left + card_width / 2, std::max(left + card_width / 2, right - card_width / 2));
+        card_y = std::clamp(card_y, top + card_height / 2, std::max(top + card_height / 2, bottom - card_height / 2));
+        const float card_left = card_x - card_width / 2, top_of = card_y - card_height / 2;
+        // From the card's left edge and top, in units of t.
+        const auto at_x = [&](float units) { return card_left + units * t; };
+        const auto at_y = [&](float units) { return top_of + units * t; };
+        const auto look = [&](Kind kind, float x, float y_at, float w, float h, std::uint32_t color, float corner) {
+            tool(Control::None, kind, x, y_at, w, h, {}, 0, TouchShape::Role::Tool);
+            items.back().shape.color = color;
+            items.back().shape.corner = corner;
+        };
+        const auto text = [&](float x, float y_at, float w, float size, const std::string& label, std::uint32_t color) {
+            tool(Control::None, Kind::Text, x, y_at, w, size, label, 0, TouchShape::Role::Tool);
+            items.back().shape.color = color;
+        };
+        const auto icon = [&](TouchShape::Icon which, float x, float y_at, float radius) {
+            tool(Control::None, Kind::Icon, x, y_at, radius, radius, {}, 0, TouchShape::Role::Tool);
+            items.back().shape.icon = which;
+        };
+        // The game dims behind the controls; the card.
+        look(Kind::Panel, width_ / 2, height_ / 2, width_, height_, 0x59000000u, 0);
+        std::rotate(items.begin(), std::prev(items.end()), items.end());
+        const std::size_t card_first = items.size();
+        look(Kind::Panel, card_x, card_y, card_width, card_height, 0xf2120e1fu, 4 * t);
+        items.back().shape.edge_color = 0x33ffffffu;
+        card_box_ = {card_left, top_of, card_width, card_height, items.size() - 1};
+        // What to do, beside the controller in its purple disc.
+        icon(TouchShape::Icon::Controller, at_x(6.5f), at_y(7), 3.2f * t);
+        const float text_centre = card_left + (11.5f * t + card_width - 3 * t) / 2, text_width = card_width - 14.5f * t;
+        text(text_centre, at_y(5), text_width, 3.4f * t,
+             Tr(selected_ < 0 ? "Touche une commande pour la déplacer" : "Glisse-la pour la déplacer"), 0xffffffffu);
+        text(text_centre, at_y(9.4f), text_width, 2.6f * t,
+             Tr(selected_ < 0 ? "− et + : taille de toute la manette" : "− et + ou deux doigts : sa taille"),
+             0xb3ffffffu);
+        // The card itself: − size + on the left, − opacity + on the right,
+        // as on the purple keyboard, the value just chosen between them.
+        const float wide = widest + 4;
+        const auto small = [&](int which, const char* label, float x_units) {
+            tool(Control::Tool, Kind::Circle, at_x(x_units), at_y(16.2f), 2.6f * t, 2.6f * t, label, which,
                  TouchShape::Role::Tool);
         };
-        line(2.5f, selected_ < 0 ? "Touche une commande pour la déplacer" : "Glisse-la pour la déplacer");
-        line(7.5f, selected_ < 0 ? "− et + : taille de toute la manette" : "− et + ou deux doigts : sa taille");
-        const auto pill = [&](int which, const std::string& label, float x, float y_at, float width, TouchShape::Role role) {
-            tool(Control::Tool, Kind::Pill, x, top_of + y_at * t, width * t, 10 * t, label, which, role);
+        small(kCardSmaller, "−", 5.8f);
+        icon(TouchShape::Icon::Size, at_x(11), at_y(16.2f), 1.5f * t);
+        small(kCardLarger, "+", 16.2f);
+        small(kCardFainter, "−", wide - 16.2f);
+        icon(TouchShape::Icon::Opacity, at_x(wide - 11), at_y(16.2f), 1.5f * t);
+        small(kCardStronger, "+", wide - 5.8f);
+        const std::string caption = card_hint_ == 1 ? Tr("Taille") + " " + std::to_string(card_size_) + " %"
+                                    : card_hint_ == 2
+                                        ? Tr("Opacité") + " " + std::to_string(card_opacity_) + " %"
+                                        : Tr("Cette fenêtre");
+        text(card_x, at_y(16.2f), card_width - 42 * t, 2.5f * t, caption, card_hint_ ? 0xffffffffu : 0xb3ffffffu);
+        look(Kind::Panel, card_x, at_y(21), card_width - 6 * t, std::max(1.0f, 0.25f * t), 0x1fffffffu, 0);
+        const auto row = [&](TouchShape::Icon which, const char* label, int fewer, int more, int track, float value,
+                             int shown, float y_at) {
+            icon(which, at_x(5), at_y(y_at), 1.8f * t);
+            text(at_x(12.5f), at_y(y_at), 9 * t, 2.8f * t, Tr(label), 0xd9ffffffu);
+            tool(Control::Tool, Kind::Circle, at_x(22), at_y(y_at), 3.4f * t, 3.4f * t, "−", fewer,
+                 TouchShape::Role::Tool);
+            const float track_left = 28, track_right = widest + 4 - 23;
+            tool(Control::Tool, Kind::Slider, at_x((track_left + track_right) / 2), at_y(y_at),
+                 (track_right - track_left) * t, 7 * t, {}, track, TouchShape::Role::Tool);
+            items.back().shape.value = std::clamp(value, 0.0f, 1.0f);
+            tool(Control::Tool, Kind::Circle, at_x(widest + 4 - 17), at_y(y_at), 3.4f * t, 3.4f * t, "+", more,
+                 TouchShape::Role::Tool);
+            text(at_x(widest + 4 - 7.5f), at_y(y_at), 8 * t, 3 * t, std::to_string(shown) + " %", 0xffffffffu);
         };
-        const auto stepper = [&](int fewer, int more, const std::string& value, float y_at) {
-            pill(fewer, "−", centre - 25 * t, y_at, 12, TouchShape::Role::Tool);
-            tool(Control::None, Kind::Text, centre, top_of + y_at * t, 30 * t, 4.4f * t, value, 0, TouchShape::Role::Tool);
-            pill(more, "+", centre + 25 * t, y_at, 12, TouchShape::Role::Tool);
+        row(TouchShape::Icon::Size, "Taille", kSmaller, kLarger, kSizeTrack, size_value, percent, 27.5f);
+        row(TouchShape::Icon::Opacity, "Opacité", kFainter, kStronger, kOpacityTrack, opacity_value, shown_opacity,
+            37);
+        const auto pill = [&](int which, const std::string& label, float x, float width, TouchShape::Role role) {
+            tool(Control::Tool, Kind::Pill, x, at_y(47.5f), width * t, 8 * t, label, which, role);
         };
-        stepper(kSmaller, kLarger, Tr("Taille") + " " + std::to_string(percent) + " %", 16.5f);
-        stepper(kFainter, kStronger, Tr("Opacité") + " " + std::to_string(shown_opacity) + " %", 28.5f);
-        const float pair = reset_width + done_width + 3;
         if (!part || Hideable(selected_))
-            pill(part ? kHide : kReset, reset, centre - pair * t / 2 + reset_width * t / 2, 41, reset_width,
-                 TouchShape::Role::Tool);
-        pill(kDone, done, centre + pair * t / 2 - done_width * t / 2, 41, done_width, TouchShape::Role::Primary);
+            pill(part ? kHide : kReset, reset, at_x(3 + reset_width / 2), reset_width, TouchShape::Role::Tool);
+        pill(kDone, done, at_x(widest + 4 - 3 - done_width / 2), done_width, TouchShape::Role::Primary);
+        for (auto it = items.begin() + static_cast<std::ptrdiff_t>(card_first); it != items.end(); ++it)
+            it->shape.fade = static_cast<float>(card_opacity_) / 100;
     }
     items_ = std::move(items);
     unit_ = unit;
@@ -479,8 +584,8 @@ void TouchGamepad::Arrange()
 
 std::size_t TouchGamepad::Find(float x, float y) const
 {
-    std::size_t best = items_.size();
-    float best_score = std::numeric_limits<float>::max();
+    std::size_t best = items_.size(), best_tool = items_.size();
+    float best_score = std::numeric_limits<float>::max(), best_tool_score = best_score;
     for (std::size_t i = 0; i < items_.size(); ++i)
     {
         const auto& item = items_[i];
@@ -508,26 +613,42 @@ std::size_t TouchGamepad::Find(float x, float y) const
             break;
         case TouchShape::Kind::Circle:
             score = std::hypot(dx, dy) / s.w;
-            reach = item.control == Control::Face ? 1.55f : 1.4f;
+            // The editor's round − and + answer a little beyond them: the
+            // card can be small.
+            reach = item.control == Control::Face ? 1.55f : item.control == Control::Tool ? 1.8f : 1.4f;
             break;
         case TouchShape::Kind::Toggle:
             // Small to look at, but as easy to hit as the other buttons.
             score = std::hypot(dx, dy) / s.w;
             reach = 2.1f;
             break;
+        case TouchShape::Kind::Slider:
+            // The whole track and a little beyond its ends.
+            score = std::max(std::abs(dx) / (s.w / 2 + s.h * 0.15f), std::abs(dy) / (s.h / 2));
+            reach = 1;
+            break;
         case TouchShape::Kind::Text:
+        case TouchShape::Kind::Panel:
+        case TouchShape::Kind::Icon:
             continue;
         }
-        // The editor's own buttons come first.
-        if (item.control == Control::Tool && score <= reach)
-            return i;
+        // The editor's own buttons come first, the nearest one.
+        if (item.control == Control::Tool)
+        {
+            if (score <= reach && score < best_tool_score)
+            {
+                best_tool = i;
+                best_tool_score = score;
+            }
+            continue;
+        }
         if (score <= reach && score < best_score)
         {
             best = i;
             best_score = score;
         }
     }
-    return best;
+    return best_tool < items_.size() ? best_tool : best;
 }
 
 void TouchGamepad::StickVector(const Item& item, const Finger& finger, float& dx, float& dy) const
@@ -687,6 +808,18 @@ void TouchGamepad::Act(int which)
         opacity_ = kTouchOpacities[static_cast<std::size_t>(next)];
         break;
     }
+    case kCardSmaller:
+    case kCardLarger:
+        card_size_ = std::clamp(card_size_ + (which == kCardLarger ? 10 : -10), kCardMinSize, 100);
+        card_hint_ = 1;
+        card_hint_since_ = last_now_;
+        break;
+    case kCardFainter:
+    case kCardStronger:
+        card_opacity_ = std::clamp(card_opacity_ + (which == kCardStronger ? 10 : -10), kCardMinOpacity, 100);
+        card_hint_ = 2;
+        card_hint_since_ = last_now_;
+        break;
     case kHide:
         if (Hideable(selected_))
             hidden_[static_cast<std::size_t>(selected_)] = !hidden_[static_cast<std::size_t>(selected_)];
@@ -714,14 +847,57 @@ void TouchGamepad::Act(int which)
     Arrange();
 }
 
+void TouchGamepad::Slide(int track, float fraction)
+{
+    fraction = std::clamp(fraction, 0.0f, 1.0f);
+    const auto pick = [fraction](const auto& steps) {
+        return steps[static_cast<std::size_t>(std::lround(fraction * static_cast<float>(steps.size() - 1)))];
+    };
+    if (track == kSizeTrack && selected_ >= 0)
+    {
+        // The selected part, by tens of percent.
+        auto placement = PlacementOf(selected_);
+        placement.scale = kMinScale + static_cast<int>(std::lround(fraction * (kMaxScale - kMinScale) / 10)) * 10;
+        custom_[Key(selected_)] = placement;
+    }
+    else if (track == kSizeTrack)
+    {
+        size_ = pick(kTouchSizes);
+    }
+    else if (selected_ == kGroupToggle || selected_ == kGroupKeyboard)
+    {
+        (selected_ == kGroupToggle ? toggle_opacity_ : keyboard_opacity_) = pick(kTouchButtonOpacities);
+    }
+    else
+    {
+        opacity_ = pick(kTouchOpacities);
+    }
+    Arrange();
+}
+
 bool TouchGamepad::Begin(std::uint64_t finger, float x, float y, double now)
 {
     if (editing_)
     {
+        last_now_ = std::max(last_now_, now);
         const auto index = Find(x, y);
         if (index < items_.size() && items_[index].control == Control::Tool)
         {
-            tool_fingers_[finger] = {items_[index].button, x, y};
+            const auto& shape = items_[index].shape;
+            const int which = items_[index].button;
+            tool_fingers_[finger] = {which, x, y, shape.x - shape.w / 2, shape.w};
+            // A track takes the step under the finger at once.
+            if (which == kSizeTrack || which == kOpacityTrack)
+                Slide(which, (x - (shape.x - shape.w / 2)) / std::max(1.0f, shape.w));
+            return true;
+        }
+        // The card, beside its buttons: held still, it moves (Hold).
+        if (!drag_.active && x >= card_box_.left && x <= card_box_.left + card_box_.width && y >= card_box_.top &&
+            y <= card_box_.top + card_box_.height)
+        {
+            card_hold_ = {finger, true, false, now, x, y, card_box_.left + card_box_.width / 2,
+                          card_box_.top + card_box_.height / 2};
+            card_progress_ = 0;
             return true;
         }
         if (drag_.active)
@@ -797,10 +973,31 @@ void TouchGamepad::Track(Finger& finger, float x, float y)
 
 void TouchGamepad::EditMove(std::uint64_t finger, float x, float y)
 {
+    if (card_hold_.active && finger == card_hold_.finger)
+    {
+        if (card_hold_.moving)
+        {
+            card_[std::string(Wide() ? "w-" : "t-") + std::string(kCard)] =
+                PlacementAt(card_hold_.centre_x + x - card_hold_.start_x, card_hold_.centre_y + y - card_hold_.start_y,
+                            100);
+            Arrange();
+        }
+        else if (std::hypot(x - card_hold_.start_x, y - card_hold_.start_y) > 4 * unit_)
+        {
+            // It slid: not a long press.
+            card_hold_.active = false;
+            card_progress_ = 0;
+        }
+        return;
+    }
     if (const auto found = tool_fingers_.find(finger); found != tool_fingers_.end())
     {
         found->second.x = x;
         found->second.y = y;
+        // Along a track, the value follows the finger.
+        const auto& held = found->second;
+        if (held.tool == kSizeTrack || held.tool == kOpacityTrack)
+            Slide(held.tool, (x - held.track_left) / std::max(1.0f, held.track_width));
         return;
     }
     if (drag_.active && finger == drag_.finger)
@@ -840,10 +1037,20 @@ TouchEvent TouchGamepad::End(std::uint64_t finger, double now)
 {
     if (editing_)
     {
+        last_now_ = std::max(last_now_, now);
+        if (card_hold_.active && finger == card_hold_.finger)
+        {
+            card_hold_ = {};
+            card_progress_ = 0;
+            return TouchEvent::None;
+        }
         if (const auto found = tool_fingers_.find(finger); found != tool_fingers_.end())
         {
             const auto lifted = found->second;
             tool_fingers_.erase(found);
+            // A track already did as the finger slid.
+            if (lifted.tool == kSizeTrack || lifted.tool == kOpacityTrack)
+                return TouchEvent::None;
             // Acts only when the finger lifts on the button it pressed.
             const auto index = Find(lifted.x, lifted.y);
             if (index >= items_.size() || items_[index].control != Control::Tool || items_[index].button != lifted.tool)
@@ -881,7 +1088,26 @@ bool TouchGamepad::Holdable(const Item& item) const
 bool TouchGamepad::Hold(double now)
 {
     if (editing_)
+    {
+        last_now_ = now;
+        // The value just chosen gives way to the caption after 1.5 s.
+        if (card_hint_ != 0 && now - card_hint_since_ >= 1.5)
+        {
+            card_hint_ = 0;
+            Arrange();
+        }
+        // The card held still: the bar fills, then it follows the finger.
+        card_progress_ = 0;
+        if (card_hold_.active && !card_hold_.moving)
+        {
+            const double held = now - card_hold_.since;
+            if (held >= kCardHoldToMove)
+                card_hold_.moving = true;
+            else if (held >= kCardHoldShown)
+                card_progress_ = static_cast<float>((held - kCardHoldShown) / (kCardHoldToMove - kCardHoldShown));
+        }
         return false;
+    }
     for (const auto& [id, finger] : fingers_)
         if (Holdable(items_[finger.item]) && !finger.strayed && now - finger.since >= kHoldSeconds)
         {
@@ -895,6 +1121,11 @@ void TouchGamepad::Drop(std::uint64_t finger)
 {
     fingers_.erase(finger);
     tool_fingers_.erase(finger);
+    if (card_hold_.active && card_hold_.finger == finger)
+    {
+        card_hold_ = {};
+        card_progress_ = 0;
+    }
     if (drag_.active && drag_.finger == finger)
         drag_.active = pinch_.active = false;
     if (pinch_.active && pinch_.finger == finger)
@@ -906,6 +1137,8 @@ void TouchGamepad::Cancel()
     fingers_.clear();
     tool_fingers_.clear();
     drag_.active = pinch_.active = false;
+    card_hold_ = {};
+    card_progress_ = 0;
 }
 
 void TouchGamepad::SetKeyboardButton(bool shown)
@@ -994,6 +1227,9 @@ std::vector<TouchShape> TouchGamepad::Shapes() const
         if (editing_)
         {
             shape.selected = item.group >= 0 && item.group == selected_;
+            // The card being moved has a purple frame.
+            if (i == card_box_.item && item.shape.kind == TouchShape::Kind::Panel)
+                shape.selected = card_hold_.moving;
             if (item.control == Control::Tool)
                 for (const auto& [id, finger] : tool_fingers_)
                     shape.pressed = shape.pressed || (finger.tool == item.button && Find(finger.x, finger.y) == i);
@@ -1025,6 +1261,22 @@ std::vector<TouchShape> TouchGamepad::Shapes() const
             }
         }
         shapes.push_back(std::move(shape));
+    }
+    if (editing_ && card_progress_ > 0)
+    {
+        // Along the top of the card held still: a purple bar filling up.
+        TouchShape bar;
+        bar.kind = TouchShape::Kind::Panel;
+        bar.role = TouchShape::Role::Tool;
+        const float inset = card_box_.height * 0.085f, thick = std::max(3.0f, card_box_.height * 0.022f);
+        const float full = card_box_.width - 2 * inset, filled = full * std::min(card_progress_, 1.0f);
+        bar.x = card_box_.left + inset + filled / 2;
+        bar.y = card_box_.top + thick * 1.5f;
+        bar.w = filled;
+        bar.h = thick;
+        bar.corner = thick / 2;
+        bar.color = 0xff7c4dffu;
+        shapes.push_back(std::move(bar));
     }
     return shapes;
 }

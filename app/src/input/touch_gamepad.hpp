@@ -37,8 +37,11 @@ struct TouchShape
     // wide. Stick: a base of radius `w` and a knob of radius `h` at `knob_x`,
     // `knob_y`. Toggle: the show/hide button, radius `w`, drawn as a small
     // controller. Text: the label alone, centred, at most `w` wide, in a font
-    // `h` high.
-    enum class Kind { Circle, Pill, DPad, Stick, Toggle, Text } kind = Kind::Circle;
+    // `h` high. Editor only: Panel, a card `w` by `h` filled with `color`
+    // (a veil or a divider without `corner`); Slider, a track `w` long that a
+    // finger slides along (`h` high to the touch), filled up to `value`;
+    // Icon, the small drawing `icon`, radius `w`.
+    enum class Kind { Circle, Pill, DPad, Stick, Toggle, Text, Panel, Slider, Icon } kind = Kind::Circle;
     float x = 0, y = 0, w = 0, h = 0;
     // The text on the button. "<" and ">" are View and Menu, drawn as the
     // Xbox symbols: two overlapping squares and three lines.
@@ -58,6 +61,17 @@ struct TouchShape
     // replaces the controller's (never below 30 % in the editor). -1 for the
     // other shapes.
     int opacity = -1;
+    // Editor: the colour of a Text or a Panel (0xAARRGGBB), a Panel's
+    // outline (none when 0; purple when `selected`: the card being moved)
+    // and rounded corners, how full a Slider is (0 to 1), what an Icon shows.
+    std::uint32_t color = 0xffffffffu;
+    std::uint32_t edge_color = 0;
+    float corner = 0;
+    float value = 0;
+    enum class Icon { None, Controller, Size, Opacity } icon = Icon::None;
+    // Editor: how solid the card's parts are (its opacity, 0.2 to 1); its
+    // text and purple stay more readable, as on the purple keyboard.
+    float fade = 1.0f;
 };
 
 // What a lifted finger did. Keyboard: « ABC » was tapped, so the player opens
@@ -69,6 +83,9 @@ class TouchGamepad
   public:
     // How long show/hide is held to open the editor.
     static constexpr double kHoldSeconds = 0.6;
+    // The editor's card, held still on its background: a bar fills from
+    // kCardHoldShown, and at kCardHoldToMove it follows the finger.
+    static constexpr double kCardHoldShown = 0.6, kCardHoldToMove = 3.0;
 
     // The view size and its safe area, in the units of the touches. `max_unit`
     // caps the size of the controls (a hundredth of their band's height), so
@@ -102,9 +119,15 @@ class TouchGamepad
     // closes the editor, after which Size(), Opacity(), ToggleOpacity(),
     // KeyboardOpacity() and SaveLayout() hold what to keep.
     TouchEvent End(std::uint64_t finger, double now = 0);
-    // Called a moment after a finger landed, so that the editor opens while
-    // show/hide or « ABC » is still held. True when it opened.
+    // Called every frame (at least while a finger is down or the editor is
+    // open), so that the editor opens while show/hide or « ABC » is still
+    // held (true when it opened), and that the editor's card, held long
+    // enough, can be moved.
     bool Hold(double now);
+    // The editor shows something that changes with time alone: the card's
+    // bar filling under a finger, or a value about to give way to the card's
+    // caption. Players then redraw after each Hold.
+    bool Animating() const { return editing_ && (card_hold_.active || card_hint_ != 0); }
     // The system took this finger: it lets go without pressing show/hide.
     void Drop(std::uint64_t finger);
     // Every finger lifts at once.
@@ -140,7 +163,12 @@ class TouchGamepad
 
   private:
     enum class Control { None, Button, Trigger, DPad, Face, Stick, Toggle, Tool, Keyboard };
-    enum Tool { kSmaller = 1, kLarger, kFainter, kStronger, kHide, kReset, kDone };
+    enum Tool
+    {
+        kSmaller = 1, kLarger, kFainter, kStronger, kHide, kReset, kDone, kSizeTrack, kOpacityTrack,
+        // The card's own size and opacity.
+        kCardSmaller, kCardLarger, kCardFainter, kCardStronger
+    };
     struct Item
     {
         Control control = Control::None;
@@ -196,6 +224,8 @@ class TouchGamepad
     Placement PlacementAt(float x, float y, int scale) const;
     void Place(int group, float x, float y, int scale);
     void Act(int tool);
+    // A finger on the Size or Opacity track, `fraction` along it: the step there.
+    void Slide(int track, float fraction);
     void EditMove(std::uint64_t finger, float x, float y);
 
     std::vector<Item> items_;
@@ -215,6 +245,31 @@ class TouchGamepad
     std::map<std::string, Placement> custom_;
     // Parts hidden in game, in both orientations, by their index.
     std::array<bool, 16> hidden_ {};
+    // "w-card" or "t-card" → where the editor's card was moved: its centre,
+    // as a share of the safe area. Saved with the layout, but not a change
+    // of the controls (Customized ignores it).
+    std::map<std::string, Placement> card_;
+    // The card, as last arranged, and the finger held on it.
+    struct CardBox
+    {
+        float left = 0, top = 0, width = 0, height = 0;
+        std::size_t item = 0;
+    } card_box_;
+    struct CardHold
+    {
+        std::uint64_t finger = 0;
+        bool active = false, moving = false;
+        double since = 0;
+        float start_x = 0, start_y = 0, centre_x = 0, centre_y = 0;
+    } card_hold_;
+    // How close the held card is to moving, 0 to 1.
+    float card_progress_ = 0;
+    // The card's size (50 to 100 %) and opacity (20 to 100 %), saved with
+    // the layout. Just changed: its caption shows the value (1 size,
+    // 2 opacity) for a moment.
+    int card_size_ = 100, card_opacity_ = 100;
+    int card_hint_ = 0;
+    double card_hint_since_ = 0, last_now_ = 0;
 
     bool editing_ = false;
     int selected_ = -1;
@@ -237,6 +292,8 @@ class TouchGamepad
     {
         int tool = 0;
         float x = 0, y = 0;
+        // A track: where it was when the finger landed.
+        float track_left = 0, track_width = 0;
     };
     std::map<std::uint64_t, ToolFinger> tool_fingers_;
 };

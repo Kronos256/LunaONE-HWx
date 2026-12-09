@@ -43,6 +43,8 @@ class Canvas
     void StrokeRoundRect(lunanx::ui::Box box, float radius, float width, std::uint32_t argb, float opacity = 1);
     // Round caps.
     void Line(float x1, float y1, float x2, float y2, float width, std::uint32_t argb, float opacity = 1);
+    // Corners as x, y pairs; small shapes (icons), sampled 4 × 4 per pixel.
+    void FillPolygon(const std::vector<float>& points, std::uint32_t argb, float opacity = 1);
     // The picture fills the box (or fits inside it), clipped to its rounded corners.
     void Image(const Bitmap& image, lunanx::ui::Box box, float radius, float opacity, bool fit);
     // Colour stops from the top to the bottom of the box, evenly spaced.

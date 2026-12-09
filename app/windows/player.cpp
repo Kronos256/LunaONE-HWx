@@ -477,11 +477,15 @@ class Player
                     self->ConfirmCancel();
                     return 0;
                 }
+                if (self->KeyboardClick(message, point.x, point.y)) return 0;
                 if (self->MouseButton(lunanx::input::kMouseLeft, true)) return 0;
                 break;
             }
             // Keyboard and mouse go to the game once it shows, as on Luna's web client.
-            case WM_LBUTTONUP: if (self->MouseButton(lunanx::input::kMouseLeft, false)) return 0; break;
+            case WM_LBUTTONUP:
+                if (self->KeyboardClick(message, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) return 0;
+                if (self->MouseButton(lunanx::input::kMouseLeft, false)) return 0;
+                break;
             case WM_RBUTTONDOWN: if (self->MouseButton(lunanx::input::kMouseRight, true)) return 0; break;
             case WM_RBUTTONUP: if (self->MouseButton(lunanx::input::kMouseRight, false)) return 0; break;
             case WM_MBUTTONDOWN: if (self->MouseButton(lunanx::input::kMouseMiddle, true)) return 0; break;
@@ -493,7 +497,10 @@ class Player
                                       message == WM_XBUTTONDOWN))
                     return TRUE;
                 break;
-            case WM_MOUSEMOVE: self->MouseMove(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)); break;
+            case WM_MOUSEMOVE:
+                if (self->KeyboardClick(message, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) return 0;
+                self->MouseMove(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
+                break;
             // Fingers on the on-screen controller play; the others become the
             // mouse, as Windows makes them when they are left to it.
             case WM_POINTERDOWN:
@@ -654,8 +661,15 @@ class Player
         if (!touch_) return false;
         const UINT32 id = GET_POINTERID_WPARAM(wparam);
         const bool owned = touch_fingers_.count(id) != 0;
+        const bool typing = keyboard_fingers_.count(id) != 0;
+        using KeyboardTouch = lunanx::LunaStreamSession::KeyboardTouch;
         if (message == WM_POINTERCAPTURECHANGED)
         {
+            if (typing)
+            {
+                session_.TouchKeyboard(KeyboardTouch::Cancel, id, 0, 0, 0, 0);
+                keyboard_fingers_.erase(id);
+            }
             if (owned)
             {
                 touch_->Drop(id);
@@ -670,19 +684,27 @@ class Player
         POINT point = info.ptPixelLocation;
         ScreenToClient(window_, &point);
         const auto x = static_cast<float>(point.x), y = static_cast<float>(point.y);
+        RECT client{};
+        GetClientRect(window_, &client);
+        const auto width = static_cast<float>(client.right), height = static_cast<float>(client.bottom);
+        // A finger on the on-screen keyboard is its own until it lifts.
+        if (typing && message != WM_POINTERDOWN)
+        {
+            const bool lifted = message != WM_POINTERUPDATE;
+            session_.TouchKeyboard(lifted ? KeyboardTouch::Up : KeyboardTouch::Move, id, x, y, width, height,
+                                   KeyboardUnit());
+            if (lifted) keyboard_fingers_.erase(id);
+            return true;
+        }
         switch (message)
         {
         case WM_POINTERDOWN:
             if (!Playing()) return false;
+            if (session_.TouchKeyboard(KeyboardTouch::Down, id, x, y, width, height, KeyboardUnit()))
             {
-                RECT client{};
-                GetClientRect(window_, &client);
-                if (session_.TapKeyboard(x, y, static_cast<float>(client.right), static_cast<float>(client.bottom),
-                                         KeyboardUnit()))
-                {
-                    InvalidateRect(window_, nullptr, FALSE);
-                    return true;
-                }
+                keyboard_fingers_.insert(id);
+                InvalidateRect(window_, nullptr, FALSE);
+                return true;
             }
             LayoutTouch();
             if (!touch_->Begin(id, x, y)) return false;
@@ -700,6 +722,28 @@ class Player
             break;
         }
         InvalidateRect(window_, nullptr, FALSE);
+        return true;
+    }
+
+    // The left button on the on-screen keyboard: its keys, − and +, held 3 s
+    // to move it. True when the keyboard has the click, until it lifts.
+    bool KeyboardClick(UINT message, int x, int y)
+    {
+        using KeyboardTouch = lunanx::LunaStreamSession::KeyboardTouch;
+        if (message == WM_LBUTTONDOWN && (!Playing() || captured_ || !keyboard_)) return false;
+        if (message != WM_LBUTTONDOWN && !keyboard_click_) return false;
+        RECT client{};
+        GetClientRect(window_, &client);
+        const auto phase = message == WM_LBUTTONDOWN ? KeyboardTouch::Down
+                           : message == WM_LBUTTONUP ? KeyboardTouch::Up
+                                                     : KeyboardTouch::Move;
+        const bool hit = session_.TouchKeyboard(phase, kMouseFinger, static_cast<float>(x), static_cast<float>(y),
+                                                static_cast<float>(client.right), static_cast<float>(client.bottom),
+                                                KeyboardUnit());
+        if (phase == KeyboardTouch::Down && !hit) return false;
+        keyboard_click_ = phase != KeyboardTouch::Up;
+        if (phase == KeyboardTouch::Down) SetCapture(window_);
+        else if (phase == KeyboardTouch::Up && GetCapture() == window_) ReleaseCapture();
         return true;
     }
 
@@ -920,7 +964,8 @@ class Player
             focused_ = focused;
             const bool relative = session_.PointerRelative();
             if (!relative) freed_ = false;
-            Capture(focused && relative && !freed_ && Playing());
+            // The on-screen keyboard frees the mouse, to click its keys.
+            Capture(focused && relative && !freed_ && Playing() && !keyboard_);
             if (captured_) ClipToWindow();
             UpdateCursor();
         }
@@ -1402,6 +1447,10 @@ class Player
     std::unique_ptr<lunaone::desktop::TouchPad> touch_;
     std::optional<lunanx::ui::GameKeyboardView> keyboard_;
     std::set<UINT32> touch_fingers_;
+    // Fingers and the left button on the on-screen keyboard.
+    std::set<UINT32> keyboard_fingers_;
+    static constexpr std::uint64_t kMouseFinger = ~std::uint64_t{0};
+    bool keyboard_click_ = false;
     std::atomic<bool> pad_connected_{false};
     HDC back_dc_{};
     HBITMAP back_bitmap_{};

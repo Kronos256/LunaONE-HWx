@@ -35,6 +35,9 @@ final class TouchGamepadView extends View {
     private static native int nativeTouch(int action, int finger, float x, float y, double time);
     private static native boolean nativeHold(double time);
     private static native boolean nativeEditing();
+    private static native boolean nativeAnimating();
+    private static native int[] nativeEditorItems();
+    private static native String[] nativeEditorTexts();
     static native void nativeConfigure();
     static native void nativeReset();
     private static native boolean nativeVisible();
@@ -66,6 +69,30 @@ final class TouchGamepadView extends View {
             invalidate();
         }
     };
+    // The editor, drawn natively, and its clock: each frame while it is open.
+    private final CanvasReplay replay = new CanvasReplay();
+    private boolean ticking, animating;
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!nativeEditing()) {
+                ticking = animating = false;
+                invalidate();
+                return;
+            }
+            boolean opened = nativeHold(SystemClock.uptimeMillis() / 1000.0);
+            boolean now = nativeAnimating();
+            // Once more after it stops: the bar gone, the caption back.
+            if (opened || now || animating) invalidate();
+            animating = now;
+            postOnAnimation(this);
+        }
+    };
+
+    private void tickWhileEditing() {
+        if (ticking || !nativeEditing()) return;
+        ticking = true;
+        postOnAnimation(tick);
+    }
 
     TouchGamepadView(Context context, Listener listener) {
         super(context);
@@ -121,6 +148,8 @@ final class TouchGamepadView extends View {
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(hold);
+        removeCallbacks(tick);
+        ticking = animating = false;
         super.onDetachedFromWindow();
     }
 
@@ -174,10 +203,17 @@ final class TouchGamepadView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        boolean editing = nativeEditing();
+        if (editing) {
+            int[] items = nativeEditorItems();
+            String[] texts = nativeEditorTexts();
+            if (items != null && texts != null) replay.draw(canvas, items, texts);
+            tickWhileEditing();
+            return;
+        }
         float[] shapes = nativeShapes();
         String[] labels = nativeLabels();
         if (shapes == null || labels == null) return;
-        boolean editing = nativeEditing();
         // The editor shows the opacity being chosen over the game as it is,
         // but never so faint that the controls cannot be found to move them.
         float opacity = nativeOpacity() / 100f;

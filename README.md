@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="https://github.com/user-attachments/assets/c54bcb07-319d-4e4b-92c6-7f68e4453d3c" />
 </p>
 
-<h1 align="center">LunaONE V1.5</h1>
+<h1 align="center">LunaONE V1.6</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.5" src="https://img.shields.io/badge/download-V1.5-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V1.6" src="https://img.shields.io/badge/download-V1.6-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -33,11 +33,11 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V1.5](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V1.6](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.5-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V1.6-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
@@ -47,20 +47,13 @@ Play the way you like:
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
 
-## New in V1.5
+## New in V1.6
 
-- **Video optimization, on by default on every version.** **Settings › Advanced settings › Video optimization** gathers two settings, both **activated by default**:
-  - **Low latency mode** shows each picture as soon as it is decoded (macOS, iPhone and iPad, Windows, Linux, FreeBSD, Android and Google TV, KNULLI);
-  - **Deblocking filter** smooths out the blocks that compression leaves on the picture (macOS, iPhone and iPad, Windows, Linux, FreeBSD, KNULLI). On Windows, Linux, FreeBSD and KNULLI, where LunaONE decodes the video itself, it is the decoder's own filter: turned off, the decoder skips it to save time (KNULLI skipped it until V1.4). On Apple devices, whose video chip always applies it, an extra pass on the GPU smooths out the blocks that remain. Android and Google TV keep their video chip's filter, with no setting.
+- **The on-screen keyboard can be resized, moved and made see-through.** The purple keyboard (**LB + LT + RB + RT** in game) now has, beside its line of text, **−** and **+** for its size (40 % to 100 %) and **−** and **+** for its opacity (20 % to 100 %): the game shows through it, and the letters of the keys stay readable. With the controller, **LB** / **RB** change its opacity and **LT** / **RT** its size (each pressed alone). Hold a finger, or the mouse button, for 3 seconds on its line of text or its edge, and it follows to wherever you want it on the screen. Its size, opacity and place are kept, and **Settings › Controller** offers them too (**On-screen keyboard position › Default** puts it back at the bottom).
+- **Symbols, and more ways to close it.** **L3** or the **@#&** key shows two pages of symbols and accented letters (the digits stay); **ABC** brings the letters back. **View** closes the keyboard, **Menu** still sends Enter and closes it. Fingers type as soon as they land, the nearest key when one lands between two, with several fingers at once. On a computer, a click types too, and a game that captures the mouse lets it go while the keyboard is open.
+- **A new editor for the virtual gamepad** (iPhone, iPad, Android, touch-screen PCs). Holding the gamepad button opens a clearer card: a slider with − and + for the size of the whole gamepad (or of the selected control), another for its opacity, Reset or Hide, and Done. The card itself can be made smaller or fainter (**This window**), and moved: hold it for 3 seconds. The selected control has a purple halo.
 
-  Both can be turned off in **Settings › Advanced settings** at any time, for example if a slow device stutters. Settings saved by V1.4 or before switch to the new defaults once.
-- **Stick and mouse sensitivity.** **Settings › Controller › Stick sensitivity** and **Mouse sensitivity** go from 25 % to 200 % in steps of 25 % (100 % by default). Below 100 % is slower and more precise, above 100 % is faster.
-- **A larger interface on iPhone and Anbernic handhelds.** The text is 20 % larger on iPhone and on KNULLI handhelds, and the layout follows: the settings column widens with the text.
-- **Technical info with SELECT + START on Anbernic handhelds.** In game, pressing **SELECT + START** together shows or hides the technical info (FPS, bitrate, connection, battery). Holding them for one second still leaves the game, and MENU too. See [docs/KNULLI.md](docs/KNULLI.md).
-
-The same video optimization and stick sensitivity arrive on Nintendo Switch and Switch 2 in [LunaNX 4.1.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.1.0).
-
-Thanks to **Kronos256** for the video optimization idea.
+The same keyboard arrives on Nintendo Switch and Switch 2 in [LunaNX 4.2.0](https://github.com/kazar-root/LunaNX/releases/tag/v4.2.0), with a finger on the console's screen.
 
 ## Screenshots
 
@@ -121,20 +114,25 @@ Press **LB + LT + RB + RT** together (L1 + L2 + R1 + R2 on PlayStation, L + ZL +
 | A | Type the selected key |
 | B | Delete |
 | X | Space |
-| Y | Shift (capital letters and symbols) |
+| Y | Shift (capital letters, and the second page of symbols) |
+| L3 | Symbols and accented letters, then the letters again (or the **@#&** / **ABC** key) |
+| LB / RB | Less / more opaque (pressed alone) |
+| LT / RT | Smaller / larger (pressed alone) |
 | Menu | Enter, and close the keyboard |
-| LB + LT + RB + RT | Close the keyboard |
+| View, or LB + LT + RB + RT | Close the keyboard |
 
-On a touch screen, tap the keys directly, and tap the small **ABC** button next to the virtual gamepad's show/hide button to open or close the keyboard. In **Settings › Controller**:
-- **Keyboard button opacity** fades ABC, down to 0 %: out of sight, but a tap at its place still works;
-- **On-screen keyboard button** hides ABC entirely: LB + LT + RB + RT still opens and closes the keyboard;
+With a finger or the mouse, tap the keys directly. Beside the line of text, **−** and **+** change the keyboard's size (left) and opacity (right). Hold the line of text or the edge of the keyboard for 3 seconds: a purple bar fills, then the keyboard follows your finger or the mouse. It stays where you leave it.
+
+On a touch screen, tap the small **ABC** button next to the virtual gamepad's show/hide button to open or close the keyboard. In **Settings › Controller**:
+- **On-screen keyboard size**, **On-screen keyboard opacity** and **On-screen keyboard position** are the ones you chose in game; **Default** puts the keyboard back at the bottom, centred;
+- **On-screen keyboard button** hides ABC entirely: LB + LT + RB + RT still opens and closes the keyboard (ABC's own opacity is set in the virtual gamepad's editor);
 - **On-screen keyboard** turns the keyboard off.
 
 ### Virtual gamepad on touch screens
 
 On a phone, a tablet or a touch-screen PC, a virtual gamepad appears over the game.
 - **Show or hide it:** tap the small gamepad button at the top of the screen. **Settings › Controller › Controller button opacity** fades that button, down to 0 % (out of sight, but a tap at its place still works).
-- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it, pinch it or use **−** / **+** to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). A, B, X and Y move, resize and hide one by one. Holding ABC opens the editor too, and both buttons at the top can be moved and resized there; select one to set its opacity on the opacity row. The whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %) are set there too. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
+- **Customize it:** hold that button for a moment to open the editor. Drag a control to move it (it gets a purple halo), pinch it or use the **Size** slider to resize it, and tap **Hide** on what you do not need (a stick, the D-pad…). A, B, X and Y move, resize and hide one by one. Holding ABC opens the editor too, and both buttons at the top can be moved and resized there; select one to set its opacity with the **Opacity** slider. With nothing selected, the sliders set the whole gamepad's size (20 % to 140 %) and opacity (5 % to 100 %). The editor's card has its own small − and + (**This window**) to make it smaller or fainter, and moves when held for 3 seconds. Tap **Done** to keep your layout, or **Reset** to bring the original back. Portrait and landscape keep their own layouts.
 - **Settings › Controller** sets its size and opacity, or turns it off. A real controller takes over as soon as it is connected.
 
 ## Streaming resolution and FPS settings

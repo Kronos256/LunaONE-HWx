@@ -3,11 +3,13 @@
 // forwards its fingers here, draws the shapes it gets back, and the buttons
 // and sticks held join those of the controller in hand.
 #include "player.hpp"
+#include "recording_canvas.hpp"
 #include "touch_bridge.hpp"
 
 #include "core/playback_preferences.hpp"
 #include "core/runtime_journal.hpp"
 #include "input/touch_gamepad.hpp"
+#include "input/touch_pad_paint.hpp"
 
 #include <jni.h>
 
@@ -29,6 +31,8 @@ TouchGamepad touch_pad;
 bool touch_screen = false;
 // How far each on-screen stick was pushed during the game, in percent.
 int left_peak = 0, right_peak = 0;
+// The editor as last drawn, for TouchGamepadView to replay.
+lunaone::android::RecordingCanvas editor;
 
 int Percent(std::int16_t x, std::int16_t y)
 {
@@ -157,6 +161,33 @@ extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_TouchGamepadView
 {
     std::lock_guard lock(pad_mutex);
     return touch_pad.Editing() ? JNI_TRUE : JNI_FALSE;
+}
+
+// While the editor is open, each frame: a card held to move it, a value
+// shown a moment after − or +.
+extern "C" JNIEXPORT jboolean JNICALL Java_app_lunacore_android_TouchGamepadView_nativeAnimating(JNIEnv*, jclass)
+{
+    std::lock_guard lock(pad_mutex);
+    return touch_pad.Animating() ? JNI_TRUE : JNI_FALSE;
+}
+
+// The editor, drawn whole by the painter the desktops share (its card,
+// sliders and icons, the controls under it); nativeEditorTexts then gives
+// its texts.
+extern "C" JNIEXPORT jintArray JNICALL Java_app_lunacore_android_TouchGamepadView_nativeEditorItems(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(pad_mutex);
+    editor = lunaone::android::RecordingCanvas(env);
+    lunanx::input::PaintTouchPad(editor, touch_pad.Shapes(), touch_pad.Unit(),
+                                 static_cast<float>(touch_pad.Opacity()) / 100, touch_pad.Visible(), true);
+    editor.Detach();
+    return editor.ItemArray(env);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_app_lunacore_android_TouchGamepadView_nativeEditorTexts(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(pad_mutex);
+    return editor.TextArray(env);
 }
 
 // The size and layout kept in the settings, for the game about to start.

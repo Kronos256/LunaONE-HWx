@@ -59,13 +59,15 @@ int main()
         const auto latency_only = PlaybackChoices(PlaybackPreferences{}, false, false, false, false, true, false, true, false);
         assert(latency_only.size() == tuned.size() - 1 && latency_only.back().title == Tr("Mode faible latence") &&
                latency_only.back().group == Tr("Optimisation vidéo"));
-        // Elsewhere, only the keyboard mode, the bitrate mode and the two
-        // sensitivities say what they do.
+        // Elsewhere, only the keyboard mode, the bitrate mode, the two
+        // sensitivities and the on-screen keyboard say what they do.
         const auto plain = PlaybackChoices(PlaybackPreferences{});
-        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 4);
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 7);
         for (const auto& row : plain)
             assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit") ||
-                   row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris"));
+                   row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris") ||
+                   row.title == Tr("Clavier virtuel") || row.title == Tr("Taille du clavier virtuel") ||
+                   row.title == Tr("Opacité du clavier virtuel"));
         // The sensitivities: 25 to 200 %, 100 % at first, the mouse's only
         // with the keyboard and mouse in game.
         for (const char* title : {"Sensibilité des joysticks", "Sensibilité de la souris"})
@@ -245,16 +247,43 @@ int main()
         assert(std::ranges::none_of(PlaybackChoices(rows_settings), [](const auto& choice) {
             return choice.title == Tr("Bouton du clavier virtuel");
         }));
-        // The opacities of show/hide and « ABC », from 0 %.
-        for (const char* title : {"Opacité du bouton Manette", "Opacité du bouton Clavier"})
+        // The opacity of show/hide, from 0 % (« ABC »'s is set in the editor).
         {
-            const auto row = std::ranges::find_if(touch_rows, [&](const auto& choice) { return choice.title == Tr(title); });
+            const auto row = std::ranges::find_if(touch_rows, [&](const auto& choice) {
+                return choice.title == Tr("Opacité du bouton Manette");
+            });
             assert(row != touch_rows.end() && row->labels.size() == 8 && row->labels.front() == "0 %" &&
                    row->labels[row->selected] == "60 %");
             auto faded = rows_settings;
             row->apply(faded, 0);
-            assert(std::string(title).ends_with("Manette") ? faded.touch_toggle_opacity == 0 && faded.keyboard_button_opacity == 60
-                                                           : faded.keyboard_button_opacity == 0 && faded.touch_toggle_opacity == 60);
+            assert(faded.touch_toggle_opacity == 0 && faded.keyboard_button_opacity == 60);
+            assert(std::ranges::none_of(touch_rows, [](const auto& choice) {
+                return choice.title == "Opacité du bouton Clavier";
+            }));
+        }
+        // The on-screen keyboard: its size from 40 %, its opacity from 20 %,
+        // its place back to the usual one.
+        {
+            const auto find = [&](const char* title) {
+                const auto row = std::ranges::find_if(touch_rows, [&](const auto& c) { return c.title == Tr(title); });
+                assert(row != touch_rows.end() && row->group == Tr("Clavier virtuel"));
+                return *row;
+            };
+            const auto size = find("Taille du clavier virtuel");
+            assert(size.labels.front() == "40 %" && size.labels[size.selected] == "100 %");
+            const auto opacity = find("Opacité du clavier virtuel");
+            assert(opacity.labels.front() == "20 %" && opacity.labels.size() == 9);
+            auto moved = rows_settings;
+            moved.keyboard_x = 10;
+            moved.keyboard_y = 20;
+            const auto moved_rows = PlaybackChoices(moved);
+            const auto place = std::ranges::find_if(moved_rows, [](const auto& c) {
+                return c.title == Tr("Position du clavier virtuel");
+            });
+            assert(place->selected == 1);
+            place->apply(moved, 0);
+            assert(moved.keyboard_x == 50 && moved.keyboard_y == 100);
+            assert(find("Position du clavier virtuel").selected == 0);
         }
         const auto size = std::ranges::find_if(touch_rows, [](const auto& choice) {
             return choice.title == Tr("Taille de la manette tactile");

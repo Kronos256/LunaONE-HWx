@@ -10,7 +10,7 @@ namespace lunanx::input
 // layout; hints, settings and launch screens name the buttons as the
 // controller in hand shows them.
 enum class ControllerFamily { Xbox, PlayStation, Nintendo };
-enum class PadButton { A, B, X, Y, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, LeftStick, RightStick, Menu };
+enum class PadButton { A, B, X, Y, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, LeftStick, RightStick, Menu, View };
 
 // From a product name ("DualSense Wireless Controller", "Pro Controller"…)
 // or a USB vendor id (Sony 054c, Nintendo 057e); Xbox otherwise.

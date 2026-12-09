@@ -368,6 +368,9 @@ LunaStreamSession::LunaStreamSession(const luna::LunaClient& client, luna::Game 
     display_ = PlaybackDisplay(saved);
     display_.dynamic_downsampling = kDynamicDownsampling;
     keyboard_as_controller_ = KeyboardAsController(preferences_.keyboard_mode, game_.input_types);
+    game_keyboard_.SetLook({preferences_.keyboard_size, preferences_.keyboard_opacity, preferences_.keyboard_x,
+                            preferences_.keyboard_y});
+    keyboard_revision_.store(game_keyboard_.Revision());
 }
 
 LunaStreamSession::~LunaStreamSession() { Stop(); }
@@ -399,19 +402,22 @@ void LunaStreamSession::Stop(bool end_remote_session)
 
 void LunaStreamSession::SetGamepad(const input::GamepadState& state)
 {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     controller_pad_ = state;
+    std::optional<ui::KeyboardLook> look;
     // Once the game shows (its input channel open), not on the launch screen.
     if (preferences_.virtual_keyboard && input_open_.load())
     {
         // The keyboard reads A/B and X/Y as the player set them.
         std::vector<ui::TypedKey> typed;
+        const bool was_open = game_keyboard_.Open();
         keyboard_capture_ = game_keyboard_.Update(
             input::ApplyControllerOptions(state, {preferences_.swap_ab, preferences_.swap_xy}),
             std::chrono::steady_clock::now(), typed);
         QueueTyped(typed);
-        if (keyboard_revision_.exchange(game_keyboard_.Revision()) != game_keyboard_.Revision())
+        if (game_keyboard_.Open() != was_open)
             LogRuntimeEvent("luna", "game_keyboard", game_keyboard_.Open() ? "open" : "closed");
+        look = KeyboardChanged();
     }
     UpdateGamepad();
     // The first face-button presses, pressed and sent, show in the journal
@@ -424,6 +430,8 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
         std::snprintf(detail, sizeof(detail), "pressed=0x%04x sent=0x%04x", state.buttons & face, gamepad_.buttons & face);
         LogRuntimeEvent("luna", "face_buttons", detail);
     }
+    lock.unlock();
+    if (look) SaveKeyboardLook(*look);
 }
 
 // The controller's options apply to its own reports; the keyboard is read as
@@ -645,19 +653,50 @@ std::optional<ui::GameKeyboardView> LunaStreamSession::Keyboard() const
                                preferences_.swap_xy);
 }
 
-bool LunaStreamSession::TapKeyboard(float x, float y, float width, float height, float max_unit)
+std::uint64_t LunaStreamSession::KeyboardRevision()
 {
-    std::lock_guard lock(mutex_);
-    std::vector<ui::TypedKey> typed;
-    const bool hit = game_keyboard_.Tap(x, y, width, height, typed, max_unit);
-    QueueTyped(typed);
-    keyboard_revision_.store(game_keyboard_.Revision());
+    if (!keyboard_active_.load())
+        return keyboard_revision_.load();
+    std::unique_lock lock(mutex_);
+    game_keyboard_.Hold(std::chrono::steady_clock::now());
+    const auto look = KeyboardChanged();
+    const auto revision = game_keyboard_.Revision();
+    lock.unlock();
+    if (look) SaveKeyboardLook(*look);
+    return revision;
+}
+
+bool LunaStreamSession::TouchKeyboard(KeyboardTouch phase, std::uint64_t finger, float x, float y, float width,
+                                      float height, float max_unit)
+{
+    std::unique_lock lock(mutex_);
+    bool hit = false;
+    switch (phase)
+    {
+    case KeyboardTouch::Down:
+    {
+        std::vector<ui::TypedKey> typed;
+        hit = game_keyboard_.TouchDown(finger, x, y, width, height, max_unit, std::chrono::steady_clock::now(), typed);
+        QueueTyped(typed);
+        break;
+    }
+    case KeyboardTouch::Move: game_keyboard_.TouchMove(finger, x, y, width, height, max_unit); break;
+    case KeyboardTouch::Up: game_keyboard_.TouchUp(finger, x, y, width, height, max_unit); break;
+    case KeyboardTouch::Cancel: game_keyboard_.TouchCancel(finger); break;
+    }
+    const bool was_capturing = keyboard_capture_;
+    // OK typed with a finger closes the keyboard: the controller plays again.
+    if (!game_keyboard_.Open() && !game_keyboard_.Touched()) keyboard_capture_ = false;
+    const auto look = KeyboardChanged();
+    if (was_capturing != keyboard_capture_) UpdateGamepad();
+    lock.unlock();
+    if (look) SaveKeyboardLook(*look);
     return hit;
 }
 
 void LunaStreamSession::ToggleKeyboard()
 {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (!preferences_.virtual_keyboard || !input_open_.load())
         return;
     game_keyboard_.Toggle();
@@ -666,9 +705,40 @@ void LunaStreamSession::ToggleKeyboard()
         input::ApplyControllerOptions(controller_pad_, {preferences_.swap_ab, preferences_.swap_xy}),
         std::chrono::steady_clock::now(), typed);
     QueueTyped(typed);
-    keyboard_revision_.store(game_keyboard_.Revision());
+    const auto look = KeyboardChanged();
     LogRuntimeEvent("luna", "game_keyboard", game_keyboard_.Open() ? "open (ABC)" : "closed (ABC)");
     UpdateGamepad();
+    lock.unlock();
+    if (look) SaveKeyboardLook(*look);
+}
+
+std::optional<ui::KeyboardLook> LunaStreamSession::KeyboardChanged()
+{
+    keyboard_revision_.store(game_keyboard_.Revision());
+    keyboard_active_.store(game_keyboard_.Open() || game_keyboard_.Touched());
+    if (!game_keyboard_.TakeLookChanged())
+        return std::nullopt;
+    const auto look = game_keyboard_.Look();
+    preferences_.keyboard_size = look.size;
+    preferences_.keyboard_opacity = look.opacity;
+    preferences_.keyboard_x = look.x;
+    preferences_.keyboard_y = look.y;
+    return look;
+}
+
+// The settings as they are on disk, with the keyboard's new look.
+void LunaStreamSession::SaveKeyboardLook(const ui::KeyboardLook& look)
+{
+    auto settings = LoadPlaybackPreferences();
+    settings.keyboard_size = look.size;
+    settings.keyboard_opacity = look.opacity;
+    settings.keyboard_x = look.x;
+    settings.keyboard_y = look.y;
+    if (!SavePlaybackPreferences(settings))
+        LogRuntimeEvent("luna", "keyboard_look_not_saved");
+    char detail[64];
+    std::snprintf(detail, sizeof(detail), "size=%d opacity=%d x=%d y=%d", look.size, look.opacity, look.x, look.y);
+    LogRuntimeEvent("luna", "keyboard_look", detail);
 }
 
 namespace

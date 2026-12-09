@@ -24,6 +24,10 @@ inline constexpr auto TouchButtonOpacities = input::kTouchButtonOpacities;
 inline constexpr std::array TextSizes{80, 90, 100, 110, 120, 130};
 // Sensitivity of the mouse and of the sticks, in percent: 25 % to 200 %.
 inline constexpr std::array Sensitivities{25, 50, 75, 100, 125, 150, 175, 200};
+// Size and opacity of the on-screen keyboard over a game, in percent (as
+// ui::kKeyboardSizes and ui::kKeyboardOpacities).
+inline constexpr std::array KeyboardSizes{40, 50, 60, 70, 80, 90, 100};
+inline constexpr std::array KeyboardOpacities{20, 30, 40, 50, 60, 70, 80, 90, 100};
 
 enum class PlaybackDecoder { Automatic, Hardware, Software };
 // How the keyboard and the mouse play in a game. Automatic: as a keyboard and
@@ -83,6 +87,13 @@ struct PlaybackPreferences
     KeyboardMode keyboard_mode = KeyboardMode::Automatic;
     // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
     bool virtual_keyboard = true;
+    // Its size and opacity in percent, and where it was moved: x from the
+    // left (0) to the right (100), y from the top (0) to the bottom (100) of
+    // the room around it. Also changed in the game, and kept from there.
+    int keyboard_size = 100;
+    int keyboard_opacity = 100;
+    int keyboard_x = 50;
+    int keyboard_y = 100;
     // The « ABC » button of the on-screen controller, which opens that
     // keyboard. Hidden, L1 + L2 + R1 + R2 still opens and closes it.
     bool keyboard_button = true;

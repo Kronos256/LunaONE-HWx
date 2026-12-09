@@ -226,6 +226,10 @@ The Linux media test verified reception and decoding. A desktop window, audio ou
 | FreeBSD | The amd64 and aarch64 archives were built from the FreeBSD 14.4 sysroot (libc++ 19), and every dynamic symbol resolves. The new ones are GTK's pointer grab and warp calls. |
 | Translations | All 378 interface texts have all 11 languages; about a hundred texts that showed in French or English are now translated. |
 
+## On-screen keyboard and editor (V1.6)
+
+The purple keyboard opened by LB + LT + RB + RT can be resized (40 % to 100 %), faded (20 % to 100 %) and moved: **−** and **+** beside its line of text, LT / RT and LB / RB pressed alone, and a 3-second hold on its line of text or its edge to drag it. On Windows, Linux and FreeBSD, a left click types like a finger (finger id `~0`), and a game that captures the mouse lets it go while the keyboard is shown, so that the pointer can reach it; on Windows the fingers come from `WM_POINTER`, on Linux and FreeBSD from GTK's touch events. On macOS, clicks reach it through the window's event monitor. The virtual gamepad's editor on a touch screen is the same card as on iPhone and Android: size and opacity sliders, a purple halo on the selected control, and its own − and + (« Cette fenêtre »); held for 3 seconds, it moves.
+
 ## Keyboard shortcuts in game
 
 - **Arrow keys.** Each one also presses the key at its W, A, S or D place on the keyboard in use: Z, Q, S, D on a French keyboard. The arrow itself is sent too, for games that use it. A key held both ways stays down until both are released. The places are read from the layout when the game starts: UCKeyTranslate on macOS, MapVirtualKeyEx and ToUnicodeEx on Windows, and the GDK keymap on Linux and FreeBSD.

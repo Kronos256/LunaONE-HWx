@@ -284,6 +284,43 @@ void Canvas::Line(float x1, float y1, float x2, float y2, float width, std::uint
         }
 }
 
+void Canvas::FillPolygon(const std::vector<float>& points, std::uint32_t argb, float opacity)
+{
+    const std::size_t corners = points.size() / 2;
+    if ((argb >> 24) == 0 || opacity <= 0 || corners < 3) return;
+    float min_x = points[0], max_x = points[0], min_y = points[1], max_y = points[1];
+    for (std::size_t i = 1; i < corners; ++i)
+    {
+        min_x = std::min(min_x, points[i * 2]);
+        max_x = std::max(max_x, points[i * 2]);
+        min_y = std::min(min_y, points[i * 2 + 1]);
+        max_y = std::max(max_y, points[i * 2 + 1]);
+    }
+    const int left = std::max(clip_left_, static_cast<int>(std::floor(min_x)));
+    const int top = std::max(clip_top_, static_cast<int>(std::floor(min_y)));
+    const int right = std::min(clip_right_, static_cast<int>(std::ceil(max_x)));
+    const int bottom = std::min(clip_bottom_, static_cast<int>(std::ceil(max_y)));
+    // Even-odd: a point is inside when a ray from it crosses an odd number of edges.
+    const auto inside = [&](float px, float py) {
+        bool in = false;
+        for (std::size_t i = 0, j = corners - 1; i < corners; j = i++)
+        {
+            const float xi = points[i * 2], yi = points[i * 2 + 1], xj = points[j * 2], yj = points[j * 2 + 1];
+            if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) in = !in;
+        }
+        return in;
+    };
+    for (int y = top; y < bottom; ++y)
+        for (int x = left; x < right; ++x)
+        {
+            int hits = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx)
+                    hits += inside(x + (sx + 0.5f) / 4, y + (sy + 0.5f) / 4) ? 1 : 0;
+            if (hits > 0) Blend(pixels_[static_cast<std::size_t>(y) * width_ + x], argb, hits / 16.0f * opacity);
+        }
+}
+
 void Canvas::Image(const Bitmap& image, Box box, float radius, float opacity, bool fit)
 {
     if (image.width <= 0 || image.height <= 0 || opacity <= 0 || box.w <= 0 || box.h <= 0) return;

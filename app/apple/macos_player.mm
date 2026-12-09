@@ -90,6 +90,9 @@ struct PointerState
     // ⌃⌥⇧Z freed the mouse; a click in the picture captures it again.
     bool freed = false;
     bool focused = true;
+    // The left button went down on the on-screen keyboard: it keeps the
+    // click until the button lifts.
+    bool keyboard_click = false;
     double rest_x = 0, rest_y = 0;
     double wheel_x = 0, wheel_y = 0;
 
@@ -470,7 +473,9 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                 pointer->focused = focused;
                 const bool relative = active_session->PointerRelative();
                 if (!relative) pointer->freed = false;
-                pointer->Capture(focused && relative && !pointer->freed && !launching->load() && metrics.displayed > 0);
+                // The on-screen keyboard frees the mouse, to click its keys.
+                pointer->Capture(focused && relative && !pointer->freed && keyboardView.hidden && !launching->load() &&
+                                 metrics.displayed > 0);
                 if (const auto revision = active_session->CursorRevision(); revision != pointer->game_revision)
                 {
                     pointer->game_revision = revision;
@@ -596,6 +601,23 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             const double left = (bounds.size.width - shown_width) / 2, bottom = (bounds.size.height - shown_height) / 2;
             const double x_percent = shown_width > 0 ? (point.x - left) / shown_width * 100 : 50;
             const double y_percent = shown_height > 0 ? (bottom + shown_height - point.y) / shown_height * 100 : 50;
+            // Clicks on the on-screen keyboard are its own (keys, − and +, held
+            // 3 s to move it): the game gets none of them.
+            const bool left_down = type == NSEventTypeLeftMouseDown;
+            if ((left_down && !pointer->captured && !keyboardView.hidden) ||
+                (pointer->keyboard_click && (type == NSEventTypeLeftMouseDragged || type == NSEventTypeLeftMouseUp)))
+            {
+                using Touch = lunanx::LunaStreamSession::KeyboardTouch;
+                const NSPoint at = [keyboardView convertPoint:event.locationInWindow fromView:nil];
+                const NSSize size = keyboardView.bounds.size;
+                const Touch phase = left_down ? Touch::Down : type == NSEventTypeLeftMouseUp ? Touch::Up : Touch::Move;
+                const bool hit = active_session->TouchKeyboard(phase, 0, at.x, at.y, size.width, size.height);
+                if (!left_down || hit)
+                {
+                    pointer->keyboard_click = phase != Touch::Up;
+                    return nil;
+                }
+            }
             switch (type)
             {
             case NSEventTypeScrollWheel:

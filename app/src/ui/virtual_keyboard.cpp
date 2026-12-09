@@ -63,11 +63,19 @@ Letters LettersFor(const std::string& language)
             Split({"Q W E R T Y U I O P", "A S D F G H J K L \"", "Z X C V B N M & ! ?"})};
 }
 
+// Two pages of symbols and accents, the second one under shift.
+Layout SymbolRows(bool second)
+{
+    if (second)
+        return Split({"€ £ ° § µ ² ^ ` ~ |", "ù â ê î ô û ë ï ü ÿ", "ä ö ñ á í ó ú ò ì õ"});
+    return Split({"@ # $ % & * - + = /", "( ) [ ] { } < > _ \\", ", . ; : ! ? ' \" ~ |"});
+}
+
 // UTF-8 continuation bytes are 10xxxxxx.
 bool Continuation(char byte) { return (static_cast<unsigned char>(byte) & 0xc0) == 0x80; }
 } // namespace
 
-VirtualKeyboard::VirtualKeyboard(const std::string& language)
+VirtualKeyboard::VirtualKeyboard(const std::string& language, bool symbols) : has_symbols_(symbols)
 {
     auto letters = LettersFor(language);
     lower_ = std::move(letters.lower);
@@ -88,9 +96,13 @@ void VirtualKeyboard::Build()
     std::vector<VirtualKey> digits;
     const char* const numbers[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
     const char* const symbols[] = {"&", "'", "-", ":", ".", "!", "?", "+", "(", ")"};
-    for (std::size_t i = 0; i < 10; ++i) digits.push_back({shifted_ ? symbols[i] : numbers[i]});
+    // On the symbols' pages, the digits stay.
+    for (std::size_t i = 0; i < 10; ++i) digits.push_back({shifted_ && !symbols_ ? symbols[i] : numbers[i]});
     rows_.push_back(std::move(digits));
-    const auto& letters = latin_ ? (shifted_ ? latin_upper_ : latin_lower_) : (shifted_ ? upper_ : lower_);
+    const auto symbol_rows = SymbolRows(shifted_);
+    const auto& letters = symbols_ ? symbol_rows
+                        : latin_   ? (shifted_ ? latin_upper_ : latin_lower_)
+                                   : (shifted_ ? upper_ : lower_);
     for (const auto& line : letters)
     {
         std::vector<VirtualKey> keys;
@@ -98,8 +110,11 @@ void VirtualKeyboard::Build()
         rows_.push_back(std::move(keys));
     }
     std::vector<VirtualKey> actions{{"⇧", KeyKind::Shift, 2}};
-    if (has_latin_) actions.push_back({latin_ ? "АБВ" : "ABC", KeyKind::Layout, 2});
-    actions.push_back({Tr("Espace"), KeyKind::Space, has_latin_ ? 4 : 5});
+    // @#& shows the symbols; ABC (АБВ in Russian) brings the letters back.
+    if (has_symbols_) actions.push_back({symbols_ ? (latin_ || !has_latin_ ? "ABC" : "АБВ") : "@#&", KeyKind::Symbols, 2});
+    if (has_latin_ && !symbols_) actions.push_back({latin_ ? "АБВ" : "ABC", KeyKind::Layout, 2});
+    const int space = has_symbols_ ? (has_latin_ && !symbols_ ? 3 : 4) : has_latin_ ? 4 : 5;
+    actions.push_back({Tr("Espace"), KeyKind::Space, space});
     actions.push_back({"⌫", KeyKind::Backspace, 2});
     actions.push_back({Tr("Valider"), KeyKind::Submit, 2});
     rows_.push_back(std::move(actions));
@@ -159,6 +174,14 @@ void VirtualKeyboard::ToggleShift()
     Build();
 }
 
+void VirtualKeyboard::ToggleSymbols()
+{
+    if (!has_symbols_) return;
+    symbols_ = !symbols_;
+    shifted_ = false;
+    Build();
+}
+
 void VirtualKeyboard::Backspace(std::string& text)
 {
     while (!text.empty() && Continuation(text.back())) text.pop_back();
@@ -172,8 +195,9 @@ bool VirtualKeyboard::Press(std::string& text)
     {
     case KeyKind::Character:
         text += key.label;
-        // A capital starts a word; the keyboard returns to lower case after it.
-        if (shifted_ && row_ > 0)
+        // A capital starts a word; the keyboard returns to lower case after
+        // it. The symbols keep their page.
+        if (shifted_ && row_ > 0 && !symbols_)
         {
             shifted_ = false;
             Build();
@@ -185,6 +209,9 @@ bool VirtualKeyboard::Press(std::string& text)
     case KeyKind::Layout:
         latin_ = !latin_;
         Build();
+        return false;
+    case KeyKind::Symbols:
+        ToggleSymbols();
         return false;
     case KeyKind::Space:
         text += ' ';

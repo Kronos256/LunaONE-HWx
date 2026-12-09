@@ -3,35 +3,33 @@ package app.lunacore.android;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Typeface;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
 import java.util.function.IntSupplier;
 
 // The on-screen keyboard over the game picture, opened and closed with
-// L1 + L2 + R1 + R2: drawn natively (ui/game_keyboard.hpp) as a list of
-// rounded rectangles and texts that this view replays. A finger on a key
-// types it; elsewhere, touches go on to the on-screen controller below.
+// L1 + L2 + R1 + R2: drawn natively (ui/game_keyboard.hpp) and replayed here.
+// A finger or a click on a key types it, − and + change its size and its
+// opacity, and held 3 s beside the keys it moves the keyboard. Elsewhere,
+// touches go on to the on-screen controller below.
 final class GameKeyboardView extends View {
     private static native long nativeRevision();
     private static native boolean nativePaint(float width, float height, float maxUnit, int vendor);
     private static native int[] nativeItems();
     private static native String[] nativeTexts();
-    private static native boolean nativeTap(float x, float y, float width, float height, float maxUnit);
+    private static native boolean nativeTouch(int phase, long finger, float x, float y, float width, float height,
+                                              float maxUnit);
 
     private final IntSupplier vendor;
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF box = new RectF();
+    private final CanvasReplay replay = new CanvasReplay();
     private long revision = -1;
     private int[] items = new int[0];
     private String[] texts = new String[0];
     private boolean shown;
-    // Checks once a frame whether the keyboard changed.
+    // Checks once a frame whether the keyboard changed (and lets a finger
+    // held on it pick it up).
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             refresh();
@@ -43,9 +41,7 @@ final class GameKeyboardView extends View {
     GameKeyboardView(Context context, IntSupplier vendor) {
         super(context);
         this.vendor = vendor;
-        stroke.setStyle(Paint.Style.STROKE);
-        text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextAlign(Paint.Align.CENTER);
+        setHapticFeedbackEnabled(true);
     }
 
     // Keys as large as on other devices: 76 dp at most.
@@ -84,37 +80,41 @@ final class GameKeyboardView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        for (int i = 0; i + 8 < items.length; i += 9) {
-            if (items[i] == 0) {
-                box.set(items[i + 1] / 10f, items[i + 2] / 10f, (items[i + 1] + items[i + 3]) / 10f,
-                        (items[i + 2] + items[i + 4]) / 10f);
-                float radius = items[i + 5] / 10f;
-                if ((items[i + 6] >>> 24) != 0) {
-                    fill.setColor(items[i + 6]);
-                    canvas.drawRoundRect(box, radius, radius, fill);
-                }
-                if ((items[i + 7] >>> 24) != 0 && items[i + 8] > 0) {
-                    stroke.setColor(items[i + 7]);
-                    stroke.setStrokeWidth(items[i + 8] / 10f);
-                    canvas.drawRoundRect(box, radius, radius, stroke);
-                }
-            } else if (items[i + 1] >= 0 && items[i + 1] < texts.length) {
-                text.setTextSize(items[i + 4] / 10f);
-                text.setColor(items[i + 5]);
-                Paint.FontMetrics metrics = text.getFontMetrics();
-                canvas.drawText(texts[items[i + 1]], items[i + 2] / 10f,
-                                items[i + 3] / 10f - (metrics.ascent + metrics.descent) / 2, text);
-            }
-        }
+        replay.draw(canvas, items, texts);
     }
 
     // Shown over the game: a click of the mouse then types, as a finger does.
     boolean keyboardShown() { return shown; }
 
+    private boolean touch(int phase, MotionEvent event, int index) {
+        return nativeTouch(phase, event.getPointerId(index), event.getX(index), event.getY(index), getWidth(),
+                           getHeight(), maxUnit());
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (!shown || event.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
-        boolean typed = nativeTap(event.getX(), event.getY(), getWidth(), getHeight(), maxUnit());
-        if (typed) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-        return typed;
+        int action = event.getActionMasked();
+        int index = event.getActionIndex();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                if (!shown) return action != MotionEvent.ACTION_DOWN;
+                boolean on = touch(0, event, index);
+                if (on) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                // A first finger elsewhere goes to the views below.
+                return on || action != MotionEvent.ACTION_DOWN;
+            }
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < event.getPointerCount(); i++) touch(1, event, i);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+                touch(2, event, index);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                for (int i = 0; i < event.getPointerCount(); i++) touch(3, event, i);
+                return true;
+            default:
+                return true;
+        }
     }
 }

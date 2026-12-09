@@ -376,9 +376,12 @@ struct Playback
     _keyboardView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _keyboardView.hidden = YES;
     __weak LunaPlayerController* weakPlayer = self;
-    _keyboardView.tap = [weakPlayer](float x, float y, float width, float height) {
+    _keyboardView.touch = [weakPlayer](int phase, std::uint64_t finger, float x, float y, float width, float height) {
         LunaPlayerController* strongSelf = weakPlayer;
-        if (strongSelf && strongSelf->_playback) strongSelf->_playback->stream.TapKeyboard(x, y, width, height);
+        if (!strongSelf || !strongSelf->_playback) return false;
+        using Touch = LunaStreamSession::KeyboardTouch;
+        static constexpr Touch kPhases[] = {Touch::Down, Touch::Move, Touch::Up, Touch::Cancel};
+        return strongSelf->_playback->stream.TouchKeyboard(kPhases[phase & 3], finger, x, y, width, height);
     };
     [self.view addSubview:_keyboardView];
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(closePlayer)]];

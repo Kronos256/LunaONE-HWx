@@ -113,7 +113,7 @@ int main()
         std::getline(in, first);
         std::getline(in, second);
         in.close();
-        const auto suffix = std::string(" 1 100 100");
+        const auto suffix = std::string(" 1 100 100 100 100 50 100");
         assert(second.size() > suffix.size() && second.ends_with(suffix));
         std::ofstream out(directory / "playback_preferences.txt");
         out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
@@ -135,6 +135,35 @@ int main()
     loaded.mouse_sensitivity = 60;
     assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().mouse_sensitivity == 25);
     loaded.mouse_sensitivity = loaded.stick_sensitivity = 100;
+    assert(SavePlaybackPreferences(loaded));
+    // The on-screen keyboard's size, opacity and place, kept last.
+    assert(loaded.keyboard_size == 100 && loaded.keyboard_opacity == 100 && loaded.keyboard_x == 50 &&
+           loaded.keyboard_y == 100);
+    loaded.keyboard_size = 60;
+    loaded.keyboard_opacity = 40;
+    loaded.keyboard_x = 0;
+    loaded.keyboard_y = 35;
+    assert(SavePlaybackPreferences(loaded));
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.keyboard_size == 60 && loaded.keyboard_opacity == 40 && loaded.keyboard_x == 0 &&
+           loaded.keyboard_y == 35 && loaded.stick_sensitivity == 100);
+    loaded.keyboard_size = 35;
+    assert(!SavePlaybackPreferences(loaded) && LoadPlaybackPreferences().keyboard_size == 60);
+    // A file from V1.5 (nothing after the sensitivities): as it first was.
+    {
+        std::ifstream in(directory / "playback_preferences.txt");
+        std::string first, second;
+        std::getline(in, first);
+        std::getline(in, second);
+        in.close();
+        const auto suffix = std::string(" 60 40 0 35");
+        assert(second.ends_with(suffix));
+        std::ofstream out(directory / "playback_preferences.txt");
+        out << first << '\n' << second.substr(0, second.size() - suffix.size()) << '\n';
+    }
+    loaded = LoadPlaybackPreferences();
+    assert(loaded.keyboard_size == 100 && loaded.keyboard_opacity == 100 && loaded.keyboard_x == 50 &&
+           loaded.keyboard_y == 100 && loaded.stick_sensitivity == 100 && !loaded.deblocking);
     assert(SavePlaybackPreferences(loaded));
     // The keyboard mode: Automatic by default, each choice kept.
     assert(loaded.keyboard_mode == KeyboardMode::Automatic);

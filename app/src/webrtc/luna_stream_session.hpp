@@ -87,19 +87,26 @@ class LunaStreamSession
     }
     // The on-screen keyboard over the game, opened and closed with
     // L1 + L2 + R1 + R2 (LB + LT + RB + RT): what to draw, nothing while it is
-    // closed. The revision changes with what it shows, to redraw it then.
+    // closed. The revision changes with what it shows, to redraw it then;
+    // asked each frame, it also moves the keyboard a finger holds and fills
+    // the bar that shows how long it was held.
     std::optional<ui::GameKeyboardView> Keyboard() const;
-    std::uint64_t KeyboardRevision() const { return keyboard_revision_.load(); }
+    std::uint64_t KeyboardRevision();
     // The game's own mouse pointer, as Luna sends it, to show as the cursor
     // over the picture while the mouse is free (an image with every pixel
     // transparent: no pointer). Null until Luna sends one, and with the
     // keyboard and mouse as a controller. The revision changes with it.
     std::shared_ptr<const input::CursorImage> GameCursor() const;
     std::uint64_t CursorRevision() const { return cursor_revision_.load(); }
-    // A finger or a click at (x, y) in the game's view of width × height:
-    // types the key there. False when the keyboard is closed or not there.
-    // `max_unit` as given to ui::PaintGameKeyboard.
-    bool TapKeyboard(float x, float y, float width, float height, float max_unit = 76);
+    // Fingers and clicks at (x, y) in the game's view of width × height,
+    // `max_unit` as given to ui::PaintGameKeyboard. A finger lands (Down):
+    // true when on the keyboard, which then has it until it lifts (Up) or the
+    // system takes it (Cancel). A key types as soon as the finger lands;
+    // − and + change the keyboard's size and opacity; held 3 s beside the
+    // keys, the finger moves it. Its look is then saved in the settings.
+    enum class KeyboardTouch { Down, Move, Up, Cancel };
+    bool TouchKeyboard(KeyboardTouch phase, std::uint64_t finger, float x, float y, float width, float height,
+                       float max_unit = 76);
     // « ABC » on the on-screen controller: opens or closes the keyboard as
     // L1 + L2 + R1 + R2 does. Nothing before the game shows, or with the
     // keyboard turned off in the settings.
@@ -165,6 +172,12 @@ class LunaStreamSession
     ui::GameKeyboard game_keyboard_ {UiLanguage()};
     bool keyboard_capture_ = false;
     std::atomic<std::uint64_t> keyboard_revision_ {0};
+    // Open or held by a finger: KeyboardRevision then moves it on.
+    std::atomic<bool> keyboard_active_ {false};
+    // Called with mutex_ held, after the keyboard changed: publishes its
+    // revision; returns its look when it changed, to save once unlocked.
+    std::optional<ui::KeyboardLook> KeyboardChanged();
+    static void SaveKeyboardLook(const ui::KeyboardLook& look);
     std::atomic<int> family_ {0};
     struct TypedEvent
     {

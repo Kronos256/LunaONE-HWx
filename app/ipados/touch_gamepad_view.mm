@@ -2,8 +2,10 @@
 
 #import "touch_gamepad_view.hpp"
 
+#include "../apple/core_graphics_canvas.hpp"
 #include "core/playback_preferences.hpp"
 #include "input/touch_gamepad.hpp"
+#include "input/touch_pad_paint.hpp"
 
 #import <QuartzCore/QuartzCore.h>
 
@@ -136,6 +138,22 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
 }
 } // namespace
 
+// The editor, drawn whole by the painter the desktops share: its card,
+// sliders and icons, and the controls under it.
+@interface LunaTouchEditorLayer : CALayer
+@property(nonatomic) std::vector<lunanx::input::TouchShape> shapes;
+@property(nonatomic) float unit;
+@property(nonatomic) float controlsOpacity;
+@end
+
+@implementation LunaTouchEditorLayer
+- (void)drawInContext:(CGContextRef)context
+{
+    lunaone::apple::CoreGraphicsCanvas canvas(context);
+    lunanx::input::PaintTouchPad(canvas, self.shapes, self.unit, self.controlsOpacity, true, true);
+}
+@end
+
 @implementation LunaTouchGamepadView
 {
     lunanx::input::TouchGamepad _pad;
@@ -150,6 +168,12 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     CALayer* _toggle;
     // The editor's text and buttons, always fully opaque.
     CALayer* _tools;
+    // The editor, drawn whole while it is open; the layers above wait.
+    LunaTouchEditorLayer* _editor;
+    // Each frame while the editor is open: the card held to move it, the
+    // value shown a moment after − or +.
+    CADisplayLink* _ticker;
+    bool _animating;
     UIImpactFeedbackGenerator* _haptic;
 }
 
@@ -164,9 +188,13 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
         _controls = [CALayer layer];
         _toggle = [CALayer layer];
         _tools = [CALayer layer];
+        _editor = [LunaTouchEditorLayer layer];
+        _editor.hidden = YES;
+        _editor.needsDisplayOnBoundsChange = YES;
         [self.layer addSublayer:_controls];
         [self.layer addSublayer:_toggle];
         [self.layer addSublayer:_tools];
+        [self.layer addSublayer:_editor];
         [self applyOpacity];
         _haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     }
@@ -226,7 +254,8 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     // controls thumb-sized instead of covering the game.
     const bool tablet = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
     _pad.Layout(size.width, size.height, safe.left, safe.top, safe.right, safe.bottom, tablet ? 3.3 : 4.2);
-    _controls.frame = _toggle.frame = _tools.frame = self.bounds;
+    _controls.frame = _toggle.frame = _tools.frame = _editor.frame = self.bounds;
+    _editor.contentsScale = self.window.screen.scale ?: UIScreen.mainScreen.scale;
     [self refresh];
 }
 
@@ -383,6 +412,25 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     const auto shapes = _pad.Shapes();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    const bool editing = _pad.Editing();
+    _controls.hidden = _toggle.hidden = _tools.hidden = editing;
+    _editor.hidden = !editing;
+    [self tickWhileEditing:editing];
+    if (editing)
+    {
+        _editor.shapes = shapes;
+        _editor.unit = _pad.Unit();
+        _editor.controlsOpacity = _pad.Opacity() / 100.0f;
+        [_editor setNeedsDisplay];
+        [CATransaction commit];
+        [self sendState];
+        return;
+    }
+    if (_editor.contents)
+    {
+        _editor.contents = nil;
+        _editor.shapes = {};
+    }
     auto signature = Signature(shapes);
     if (signature != _signature || _layers.size() != shapes.size())
     {
@@ -425,6 +473,38 @@ UIFont* LabelFont(const TouchShape& s, NSString* text, CGFloat& width)
     _sent = state;
     if (_stateHandler)
         _stateHandler(state);
+}
+
+// A display link while the editor is open, none in game.
+- (void)tickWhileEditing:(bool)editing
+{
+    if (editing && !_ticker)
+    {
+        _ticker = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+        [_ticker addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    else if (!editing && _ticker)
+    {
+        [_ticker invalidate];
+        _ticker = nil;
+        _animating = false;
+    }
+}
+
+- (void)tick
+{
+    const bool opened = _pad.Hold(CACurrentMediaTime());
+    const bool animating = _pad.Animating();
+    // Once more after it stops: the bar gone, the caption back.
+    if (opened || animating || _animating)
+        [self refresh];
+    _animating = animating;
+}
+
+- (void)willMoveToWindow:(UIWindow*)window
+{
+    [super willMoveToWindow:window];
+    if (!window) [self tickWhileEditing:false];
 }
 
 static std::uint64_t FingerOf(UITouch* touch)
