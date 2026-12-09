@@ -74,7 +74,7 @@ The sign-in and the settings are also in `lunaone/data`. Do not share that folde
   - `LUNAONE_LOW_DELAY=1` decodes with slice threads only, for less latency (`0` uses frame threads); the hardware decoder ignores it.
   - `LUNAONE_DECODE_THREADS=n` sets the number of software decoder threads.
 - **Libraries.** SDL2 and libcurl come from KNULLI. FFmpeg, Opus, Mbed TLS, the C++ library and the fonts ship with LunaONE.
-- **Controls.** KNULLI usually gives SDL a mapping for the built-in controls. When it does not, `LunaONE.sh` asks PortMaster, if it is installed. Failing that, LunaONE builds a mapping from EmulationStation's `es_input.cfg`, as KNULLI does for its emulators. If A and B end up swapped, use **Settings › Controller › Swap A/B**.
+- **Controls.** KNULLI usually gives SDL a mapping for the built-in controls. When it does not, `LunaONE.sh` asks PortMaster, if it is installed. Failing that, LunaONE builds a mapping from EmulationStation's `es_input.cfg`, as KNULLI does for its emulators. Always start the app through its `.sh` launcher (`LunaONE.sh`, or `Luna-HWx.sh` in this fork): that step is what lets the system hand SDL its controller mapping. Started any other way, SDL falls back to its built-in layout and **A/B and X/Y come out swapped together**. If A and B still end up swapped, use **Settings › Controller › Swap A/B**.
 - **Data folder.** KNULLI runs as root from an SD card that may be exFAT, so the KNULLI build accepts a data folder that the file system cannot make private.
 
 ## Build
