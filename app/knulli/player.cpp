@@ -3,6 +3,8 @@
 
 #include "system.hpp"
 
+#include "power_clocks.hpp"
+
 #include "../desktop/sdl_controllers.hpp"
 #include "core/http_client.hpp"
 #include "core/i18n.hpp"
@@ -55,6 +57,8 @@ extern "C" {
 
 namespace lunaone::knulli
 {
+std::atomic<bool> Terminating {false};
+
 namespace
 {
 using Clock = std::chrono::steady_clock;
@@ -1332,7 +1336,13 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     // it, and the stream session's create_request only carries the identifier.
     lunanx::LogRuntimeEvent("knulli", "play", "game_id=" + game.game_id + " asin=" + game.asin + " title=" + game.title);
     const auto settings = lunanx::LoadPlaybackPreferences();
+    // Apply the journal setting in case it changed since the app started.
+    lunanx::SetRuntimeJournalVerbose(settings.detailed_logs);
     const auto resolved = lunanx::ResolvedPlaybackPreferences(settings);
+    // RK3566: hold the CPU and the GPU to the chosen frequencies for this game.
+    // The guard puts the system's own values back when Play returns; a game
+    // killed outright has them restored at the next start-up.
+    PowerClocks clocks(settings.cpu_max_mhz, settings.gpu_max_mhz);
     // Zero-copy is on by default: import the VPU's dma-buf into a GL external
     // texture instead of copying it out, which saves about 0.7 of one core on
     // the RK3566. When the renderer or the Mali/EGL stack cannot do it,
@@ -1423,7 +1433,9 @@ void Play(Screen& screen, const lunanx::luna::LunaClient& client, const lunanx::
     };
     session.Start();
 
-    while (!leaving && !session.Finished())
+    // Terminating is set by the SIGTERM handler (ROCKNIX's exit hotkey): leave
+    // the game so the clock caps and the rest are put back before the SIGKILL.
+    while (!leaving && !Terminating.load() && !session.Finished())
     {
         SDL_Event event;
         while (SDL_PollEvent(&event))

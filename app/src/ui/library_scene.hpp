@@ -123,6 +123,10 @@ class SceneHost
     // The player offers the hardware/software decoder choice (KNULLI, which
     // may run on an RK3566 with V4L2 Request decoding).
     virtual bool DecoderChoice() { return false; }
+    // KNULLI/RK3566: the CPU and GPU frequencies a game may be capped to, in
+    // MHz, highest first; empty where there is nothing to cap.
+    virtual std::vector<int> CpuClockChoicesMhz() { return {}; }
+    virtual std::vector<int> GpuClockChoicesMhz() { return {}; }
     // The buttons that leave a game, for the hints: L3 + R3 + RB unless the
     // device has its own (a handheld without sticks).
     virtual std::string ExitShortcut(input::ControllerFamily family) { return input::ExitChordName(family); }

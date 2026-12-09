@@ -4,6 +4,7 @@
 // controls, then the game. Started from KNULLI's Ports menu by LunaONE.sh.
 #include "canvas.hpp"
 #include "player.hpp"
+#include "power_clocks.hpp"
 #include "system.hpp"
 
 #include "../desktop/runtime.hpp"
@@ -151,6 +152,8 @@ class Handheld final : public lunanx::ui::SceneHost
 
     void Run()
     {
+        // A game killed with the clock capped left it that way; put it back.
+        knulli::RestoreLeftoverPowerClocks();
         LoadMappings();
         images_ = std::thread([this] { LoadImages(); });
         logo_ = knulli::LoadImageFile(folder_ + "/LunaONE.png");
@@ -254,6 +257,9 @@ class Handheld final : public lunanx::ui::SceneHost
     // The RK3566 has the Hantro VPU: V4L2 Request decoding when the FFmpeg
     // build has it, software on the H700.
     bool DecoderChoice() override { return true; }
+    // The RK3566 CPU and GPU clocks a game may be capped to (empty elsewhere).
+    std::vector<int> CpuClockChoicesMhz() override { return knulli::AvailableCpuMhz(); }
+    std::vector<int> GpuClockChoicesMhz() override { return knulli::AvailableGpuMhz(); }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.
@@ -535,13 +541,15 @@ void FirstStartDefaults()
 
 int main()
 {
-    std::signal(SIGTERM, [](int) { terminated = true; });
-    std::signal(SIGINT, [](int) { terminated = true; });
+    std::signal(SIGTERM, [](int) { terminated = true; lunaone::knulli::Terminating = true; });
+    std::signal(SIGINT, [](int) { terminated = true; lunaone::knulli::Terminating = true; });
     try
     {
         const lunaone::desktop::AccountLock lock;
         const lunaone::desktop::CurlRuntime curl;
         lunanx::InitializeRuntimeJournal("LunaONE-" + std::string(lunanx::InstalledVersion()) + "-knulli");
+        // Quiet journal unless the setting asks for the detailed one.
+        lunanx::SetRuntimeJournalVerbose(lunanx::LoadPlaybackPreferences().detailed_logs);
         FirstStartDefaults();
         lunaone::desktop::SetControllerHints();
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)

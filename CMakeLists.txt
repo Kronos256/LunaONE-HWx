@@ -277,7 +277,7 @@ if(LUNACORE_BUILD_KNULLI_APP)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LUNAONE_KNULLI REQUIRED IMPORTED_TARGET sdl2)
     set(LUNAONE_FFMPEG_PREFIX "" CACHE PATH "Prefix of a static FFmpeg with libavcodec, libswscale and libavutil")
-    add_executable(lunaone_knulli app/knulli/main.cpp app/knulli/player.cpp app/knulli/canvas.cpp)
+    add_executable(lunaone_knulli app/knulli/main.cpp app/knulli/player.cpp app/knulli/canvas.cpp app/knulli/power_clocks.cpp)
     set_target_properties(lunaone_knulli PROPERTIES OUTPUT_NAME LunaONE)
     target_include_directories(lunaone_knulli PRIVATE third_party/stb "${LUNAONE_FFMPEG_PREFIX}/include")
     # The handheld's libstdc++ may be older than the compiler's: linked in.

@@ -16,6 +16,12 @@ void LogRuntimeEvent(
     const std::string& event,
     const std::string& detail = {});
 
+// Detailed (development) or quiet. Quiet, the journal keeps the errors, the
+// decoder and the session's start and end, but drops the per-10 s metrics and
+// the HTTP/page chatter, which write to the SD card all the time without
+// helping normal use.
+void SetRuntimeJournalVerbose(bool verbose);
+
 std::uint64_t BeginRuntimeOperation(
     const std::string& category,
     const std::string& operation,

@@ -118,6 +118,14 @@ struct PlaybackPreferences
     // RK3566: import the VPU's dma-buf straight into the GPU instead of copying
     // each hardware-decoded picture on the CPU. Ignored on the software path.
     bool zero_copy = true;
+    // RK3566: cap the CPU and the GPU clock while a game runs, in MHz. 0 keeps
+    // the system's own maximum. Applied when a game starts and put back when it
+    // ends; never written anywhere that survives a reboot.
+    int cpu_max_mhz = 0;
+    int gpu_max_mhz = 0;
+    // Keep the full journal (per-10 s metrics, HTTP and page traffic) instead of
+    // the quiet profile normal use gets. Writes far more to the SD card.
+    bool detailed_logs = false;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
@@ -189,10 +197,14 @@ input::DisplayRequest PlaybackDisplay(const PlaybackPreferences& settings);
 // The decoder, picture filter, full-screen, on-screen controller, text size,
 // low latency and deblocking rows are listed only by the players that honour
 // them. The keyboard rows come with the mouse sensitivity.
+// The CPU and GPU clock caps are listed only where the player offers the
+// frequencies the machine can be held to (the RK3566 handhelds), highest first.
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice = false,
                                             bool filter_choice = false, bool fullscreen_choice = false,
                                             bool touch_choice = false, bool keyboard_choice = true,
                                             bool text_size_choice = false, bool low_latency_choice = false,
-                                            bool deblocking_choice = false, bool mouse_choice = true);
+                                            bool deblocking_choice = false, bool mouse_choice = true,
+                                            const std::vector<int>& cpu_clocks = {},
+                                            const std::vector<int>& gpu_clocks = {});
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

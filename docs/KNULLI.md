@@ -55,6 +55,11 @@ The hardware decoder ignores the deblocking filter and low latency switches, whi
 
 By default each decoded picture is copied once out of the VPU's buffer on the CPU, which costs about 0.7 of one core at 720p60. Setting `LUNAONE_HWDEC_ZEROCOPY=1` imports the VPU's dma-buf straight into the GPU instead: the copy disappears and the decode thread goes almost idle. It is opt-in for now, and falls back to the copy by itself when the display stack cannot import the buffer.
 
+**Settings › Advanced settings** has two RK3566 extras:
+
+- **Performances › Fréquence CPU maximale / Fréquence GPU maximale** cap the clock while a game runs, chosen from the frequencies the handheld offers (**Système** = no cap). The cap only holds during a game; the system's own values come back when the game ends, when LunaONE closes, and at the next start after a crash, and a reboot clears everything. Nothing is written to the SD card for it.
+- **Journal détaillé** is off by default: quiet, the journal keeps the errors, the decoder and the stream counters that prove the VPU is used. Turned on, it adds the per‑10 s metrics and the HTTP/page traffic, which write to the SD card all the time — for development.
+
 The journal (`lunaone/data/runtime.log`) records what happened: `decoder_request`, `video_device`, `media_devices`, `ffmpeg_info` (the V4L2 media driver FFmpeg picked), `decoder` with `backend=v4l2request` or `backend=software`, `hwdec_unavailable` or `hwdec_fallback` when the hardware was not used, and `stream_metrics` with the backend and the decoded picture count. See [HWDEC.md](HWDEC.md) for the kernel and FFmpeg details and the verification commands.
 
 ## When something goes wrong
