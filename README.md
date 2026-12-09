@@ -137,7 +137,9 @@ project backups.
 
 | Build | Base | Summary |
 | --- | --- | --- |
-| **V1.5-HWx** (current) | LunaONE **V1.5** | The whole work rebased onto upstream V1.5. Hardware H.264, zero-copy by default, BT.601 colour match, the Settings row, and a **static aarch64 FFmpeg 9.0** so the binary is self-contained. 720p60 at 59.4 fps, 0.37 cores. |
+| **V1.5-HWx-r3** (current) | LunaONE **V1.5** | Adds the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and a **quiet journal** by default. The exit hotkey no longer leaves the clock capped. 720p60 at 59.4 fps, 0.37 cores. |
+| V1.5-HWx-r2 | LunaONE V1.5 | Launcher applies the system controller mapping (A/B and X/Y no longer swapped). |
+| V1.5-HWx | LunaONE V1.5 | The whole work rebased onto upstream V1.5. Hardware H.264, zero-copy by default, BT.601 colour match, the Import direct row, and a **static aarch64 FFmpeg 9.0** so the binary is self-contained. 720p60 at 59.4 fps, 0.37 cores. |
 | V1.4-HWx-r4 | LunaONE V1.4 | Adds the **Import direct (zéro copie)** Settings row and turns zero-copy on by default. 59.4 fps, 0.37 cores. |
 | V1.4-HWx-r3 | LunaONE V1.4 | BT.601 colour match; zero-copy the default path. |
 | V1.4-HWx-r2 | LunaONE V1.4 | Zero-copy dma-buf import (opt-in); `copy_ms`/`upload_ms` drop to 0. |
