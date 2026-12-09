@@ -294,6 +294,13 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the RK3566 zero-copy import (on when absent).
                         bool zero_copy = true;
                         if (file >> zero_copy) extended.zero_copy = zero_copy;
+                        // Then the RK3566 clock caps (System when absent).
+                        int cpu_mhz = 0, gpu_mhz = 0;
+                        if (file >> cpu_mhz && cpu_mhz >= 0) extended.cpu_max_mhz = cpu_mhz;
+                        if (file >> gpu_mhz && gpu_mhz >= 0) extended.gpu_max_mhz = gpu_mhz;
+                        // Then the detailed-journal switch (quiet when absent).
+                        bool detailed = false;
+                        if (file >> detailed) extended.detailed_logs = detailed;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -326,7 +333,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << ' ' << settings.touch_toggle_opacity << ' ' << settings.keyboard_button_opacity << ' '
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
              << static_cast<int>(settings.keyboard_mode) << ' ' << kVideoTuningDefaults << ' '
-             << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.zero_copy << '\n';
+             << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.zero_copy << ' '
+             << settings.cpu_max_mhz << ' ' << settings.gpu_max_mhz << ' ' << settings.detailed_logs << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -379,7 +387,8 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
                                             bool keyboard_choice, bool text_size_choice, bool low_latency_choice,
-                                            bool deblocking_choice, bool mouse_choice)
+                                            bool deblocking_choice, bool mouse_choice, const std::vector<int>& cpu_clocks,
+                                            const std::vector<int>& gpu_clocks)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -549,6 +558,11 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         std::vector<std::string>(Regions.begin(), Regions.end()), std::vector<std::string>(Regions.begin(), Regions.end()));
     numbers("Tampon audio", &PlaybackPreferences::buffer_ms, Buffers, " ms");
     toggle("Infos techniques en jeu", &PlaybackPreferences::diagnostics, "Désactivé", "Activé");
+    // The journal: quiet by default (errors, decoder, one line per game). The
+    // detailed one adds the per-10 s metrics and the HTTP/page traffic, which
+    // write to the SD card all the time — for development.
+    toggle("Journal détaillé", &PlaybackPreferences::detailed_logs, "Désactivé", "Activé");
+    choices.back().note = Tr("Écrit beaucoup plus sur la carte SD (métriques et trafic réseau) : pour le développement.");
     // Video optimization, under its own heading, on by default. Kronos256
     // found that both make the picture cleaner and smoother on some Anbernic
     // and RK3566 handhelds, whose decoder had them off. The deblocking filter
@@ -566,6 +580,35 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     }
     for (auto row = choices.begin() + static_cast<std::ptrdiff_t>(tuned); row != choices.end(); ++row)
         row->group = Tr("Optimisation vidéo");
+    // The clock caps, under their own heading, on the RK3566: a game runs with
+    // the CPU and the GPU held to the chosen maximum; the system's own values
+    // come back when the game ends (or, after a crash, at the next start).
+    if (!cpu_clocks.empty() || !gpu_clocks.empty())
+    {
+        const auto clock_row = [&](const char* title, int PlaybackPreferences::*field, const std::vector<int>& mhz,
+                                   const char* note) {
+            if (mhz.empty()) return;
+            std::vector<int> values {0};
+            std::vector<std::string> labels {Tr("Système")};
+            for (const int value : mhz)
+            {
+                values.push_back(value);
+                labels.push_back(std::to_string(value) + " MHz");
+            }
+            const auto found = std::ranges::find(values, settings.*field);
+            const std::size_t selected = found == values.end() ? 0 : static_cast<std::size_t>(found - values.begin());
+            choices.push_back({PlaybackSection::Advanced, Tr(title), std::move(labels), selected,
+                [field, values](PlaybackPreferences& value, std::size_t index) { value.*field = values.at(index); }});
+            choices.back().group = Tr("Performances");
+            choices.back().note = Tr(note);
+        };
+        clock_row("Fréquence CPU maximale", &PlaybackPreferences::cpu_max_mhz, cpu_clocks,
+                  "Pendant un jeu seulement : le processeur ne dépasse pas cette fréquence. Le réglage du système "
+                  "revient à la sortie du jeu.");
+        clock_row("Fréquence GPU maximale", &PlaybackPreferences::gpu_max_mhz, gpu_clocks,
+                  "Pendant un jeu seulement : le GPU ne dépasse pas cette fréquence. Le réglage du système revient à "
+                  "la sortie du jeu.");
+    }
     return choices;
 }
 }

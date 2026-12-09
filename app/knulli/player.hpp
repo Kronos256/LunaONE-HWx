@@ -9,11 +9,17 @@
 
 #include <SDL.h>
 
+#include <atomic>
 #include <chrono>
 #include <string>
 
 namespace lunaone::knulli
 {
+// Set from the SIGTERM/SIGINT handler. ROCKNIX's exit hotkey sends SIGTERM and
+// then SIGKILL five seconds later, so a game must stop and put everything (the
+// clock caps, the controller mapping…) back before the process dies.
+extern std::atomic<bool> Terminating;
+
 struct Screen
 {
     SDL_Window* window;

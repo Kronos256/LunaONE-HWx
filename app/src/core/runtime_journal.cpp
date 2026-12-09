@@ -25,7 +25,25 @@ namespace
 constexpr std::uint64_t kMaximumLogBytes = 512 * 1024;
 std::mutex g_runtime_log_mutex;
 std::atomic<std::uint64_t> g_next_operation_id {1};
+std::atomic<bool> g_verbose {true};
 std::string g_app_version = "unknown";
+
+// Events that only help while developing: the periodic metrics, the HTTP and
+// page traffic, the per-frame cursor reports. Dropped in the quiet profile so
+// normal use stops writing to the SD card every second.
+bool QuietDropped(const std::string& category, const std::string& event)
+{
+    if (category == "http") return true;
+    static const char* const dropped[] = {
+        "stream_metrics", "stream_quality", "explore_page", "explore_done", "explore_failed",
+        "call", "server_message", "game_cursor", "dpad_arrow_keys", "face_buttons", "pointer_mode",
+        "keyboard_mode", "controller_priority", "controller_options", "audio_rtp_format",
+        "video_answer", "video_timeout", "stream_display_sent", "stream_display_retry",
+        "stream_transport", "quality_profile", "search", "tile_detail_failed"};
+    for (const char* name : dropped)
+        if (event == name) return true;
+    return false;
+}
 
 std::uint64_t FileSize(const std::string& path)
 {
@@ -130,11 +148,17 @@ void ShutdownRuntimeJournal()
         SingleLine(g_app_version));
 }
 
+void SetRuntimeJournalVerbose(bool verbose)
+{
+    g_verbose.store(verbose, std::memory_order_relaxed);
+}
+
 void LogRuntimeEvent(
     const std::string& category,
     const std::string& event,
     const std::string& detail)
 {
+    if (!g_verbose.load(std::memory_order_relaxed) && QuietDropped(category, event)) return;
     std::lock_guard<std::mutex> lock(g_runtime_log_mutex);
     std::string line =
         Timestamp() + " category=" + SingleLine(category) +
