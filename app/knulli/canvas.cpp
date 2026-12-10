@@ -890,13 +890,19 @@ void TrimImageTextures()
     }
 }
 
+// The texture already uploaded for this key, or null. Marking the hit keeps the
+// entry from being the first one trimmed.
+SDL_Texture* CachedImageTexture(const std::string& key)
+{
+    const auto found = g_image_textures.find(key);
+    if (found == g_image_textures.end()) return nullptr;
+    found->second.used = g_frame;
+    return found->second.texture;
+}
+
 SDL_Texture* ImageTexture(SDL_Renderer* renderer, const std::string& key, const Bitmap& picture, float radius)
 {
-    if (const auto found = g_image_textures.find(key); found != g_image_textures.end())
-    {
-        found->second.used = g_frame;
-        return found->second.texture;
-    }
+    if (SDL_Texture* texture = CachedImageTexture(key)) return texture;
     std::vector<std::uint32_t> pixels = picture.pixels;
     if (radius > 0)
     {
@@ -1145,11 +1151,24 @@ bool RenderGpu(SDL_Renderer* renderer, Fonts& fonts, const std::vector<Paint>& p
             const float scale = paint.fit ? std::min(box.w / iw, box.h / ih) : std::max(box.w / iw, box.h / ih);
             const int shown_w = std::max(1, static_cast<int>(std::lround(iw * scale)));
             const int shown_h = std::max(1, static_cast<int>(std::lround(ih * scale)));
-            const Bitmap* sized = image(paint.text, shown_w, shown_h);
-            if (!sized) break;
             const std::string key = paint.text + "@" + std::to_string(shown_w) + "x" + std::to_string(shown_h) + "r" +
                                     std::to_string(static_cast<int>(std::lround(paint.radius)));
-            SDL_Texture* texture = ImageTexture(renderer, key, *sized, paint.radius);
+            // Resize only when the texture is not cached yet, and let the bitmap
+            // go once it is uploaded: the texture cache above is what keeps it,
+            // so the player's own resized-image cache does not hold a second
+            // copy of every picture. A cached picture is never resized again.
+            SDL_Texture* texture = CachedImageTexture(key);
+            if (!texture)
+            {
+                Bitmap resized;
+                const Bitmap* sized = picture;
+                if (shown_w != picture->width || shown_h != picture->height)
+                {
+                    resized = Resize(*picture, shown_w, shown_h);
+                    sized = &resized;
+                }
+                texture = ImageTexture(renderer, key, *sized, paint.radius);
+            }
             if (!texture) break;
             const int left = static_cast<int>(std::lround(box.x + (box.w - shown_w) / 2));
             const int top = static_cast<int>(std::lround(box.y + (box.h - shown_h) / 2));
