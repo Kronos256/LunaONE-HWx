@@ -117,6 +117,9 @@ class SceneHost
     // pass on iPhone and iPad).
     virtual bool LowLatencyChoice() { return true; }
     virtual bool DeblockingChoice() { return false; }
+    // The player can draw the interface on the GPU (KNULLI on an RK3566, whose
+    // software rasteriser cannot hold 60 fps).
+    virtual bool GpuUiChoice() { return false; }
     // The interface larger on a small screen (an iPhone, a handheld): the
     // whole layout, as far as the screen's height allows, then the text.
     virtual float InterfaceScale() { return 1; }

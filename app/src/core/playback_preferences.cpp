@@ -299,6 +299,9 @@ PlaybackPreferences LoadPlaybackPreferences()
                                 extended.keyboard_x = x;
                                 extended.keyboard_y = y;
                             }
+                            // Then the GPU interface switch (on when absent).
+                            bool ui_gpu = true;
+                            if (file >> ui_gpu) extended.ui_gpu = ui_gpu;
                         }
                         else
                         {
@@ -337,7 +340,8 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.text_size << ' ' << settings.deblocking << ' ' << settings.low_delay << ' '
              << static_cast<int>(settings.keyboard_mode) << ' ' << kVideoTuningDefaults << ' '
              << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.keyboard_size << ' '
-             << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << '\n';
+             << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << ' '
+             << settings.ui_gpu << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -390,7 +394,7 @@ const char* PlaybackSectionTitle(PlaybackSection section)
 std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings, bool decoder_choice,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
                                             bool keyboard_choice, bool text_size_choice, bool low_latency_choice,
-                                            bool deblocking_choice, bool mouse_choice)
+                                            bool deblocking_choice, bool mouse_choice, bool gpu_ui_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -570,6 +574,13 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         std::vector<std::string>(Regions.begin(), Regions.end()), std::vector<std::string>(Regions.begin(), Regions.end()));
     numbers("Tampon audio", &PlaybackPreferences::buffer_ms, Buffers, " ms");
     toggle("Infos techniques en jeu", &PlaybackPreferences::diagnostics, "Désactivé", "Activé");
+    // The interface's drawing: the GPU where the player has one (60 fps on the
+    // RK3566), otherwise the software rasteriser.
+    if (gpu_ui_choice)
+    {
+        toggle("Interface sur le GPU", &PlaybackPreferences::ui_gpu, "Désactivé", "Activé");
+        choices.back().note = Tr("Dessine l’interface avec le processeur graphique : bien plus fluide. À désactiver si l’affichage est incorrect.");
+    }
     // Video optimization, under its own heading, on by default. Kronos256
     // found that both make the picture cleaner and smoother on some Anbernic
     // and RK3566 handhelds, whose decoder had them off. The deblocking filter

@@ -111,6 +111,10 @@ struct PlaybackPreferences
     // Android's low-latency keys).
     bool deblocking = true;
     bool low_delay = true;
+    // Draw the interface on the GPU (SDL's OpenGL ES renderer) instead of the
+    // software rasteriser, which cannot hold 60 fps on the RK3566 handhelds. On
+    // by default; a software renderer falls back to the rasteriser anyway.
+    bool ui_gpu = true;
     // How far the mouse and the sticks move the game, in percent of what
     // they send: below 100 % slower and finer, above faster.
     int mouse_sensitivity = 100;
@@ -190,6 +194,7 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
                                             bool filter_choice = false, bool fullscreen_choice = false,
                                             bool touch_choice = false, bool keyboard_choice = true,
                                             bool text_size_choice = false, bool low_latency_choice = false,
-                                            bool deblocking_choice = false, bool mouse_choice = true);
+                                            bool deblocking_choice = false, bool mouse_choice = true,
+                                            bool gpu_ui_choice = false);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }
