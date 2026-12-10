@@ -3,7 +3,7 @@
 A fork of **[LunaONE](https://github.com/kazar-root/LunaONE)** that decodes H.264 on the
 Rockchip **RK3566** VPU under mainline Linux (ROCKNIX / KNULLI handhelds) instead of on
 the CPU. Upstream LunaONE is by **KazaR-RooT**; this fork is by **Kronos256** and tracks
-upstream `main` (currently **V1.5**). It answers
+upstream `main` (currently **V1.6**). It answers
 [kazar-root/LunaONE#7](https://github.com/kazar-root/LunaONE/issues/7).
 
 ## What was done
@@ -81,26 +81,26 @@ readback with the values expected from the NV12 planes. Mali's *default* externa
 conversion differs from SDL's NV12 shader by a mean of **7.23** per channel; with the
 BT.601 + narrow-range hints the error is **0.01**.
 
-### System use: HWx build vs the main build V1.5 (in-game, Goat Simulator 3)
+### System use: HWx build vs the main (software) build (in-game, Goat Simulator 3)
 
 Same handheld, same settings (10 Mbit/s, 60 fps), EmulationStation paused, 20 s window.
-"Main build" is the stock LunaONE **V1.5** (software decoding).
+"Main build" is the stock LunaONE (software decoding).
 
 | Build | Stream | CPU (100 % = one core) | Cores | Decoder | Displayed fps | Frame drops |
 | --- | --- | --- | --- | --- | --- | --- |
 | **V1.5-HWx** (hardware) | 720p60 | **35.5 %** | **0.36** | Hantro VPU, zero-copy | ~57–59 | `dropped` 11–19 / 10 s, one 415 ms hitch |
 | **V1.5-HWx** (hardware) | 1080p60 | **40.6 %** | **0.41** | Hantro VPU, zero-copy | **59.4** | `dropped` 14–33 / 10 s, `gap_max_ms` ≤ 39 |
-| Main build V1.5 (software) | 720p60 | 125.6 % | 1.26 | FFmpeg software, 3 decode threads | not logged | — |
-| Main build V1.5 (software) | 1080p60 | 180.7 % | 1.81 | FFmpeg software, 3 decode threads | not logged | `received_fps` dips to 56–58 |
+| Main build (software) | 720p60 | 125.6 % | 1.26 | FFmpeg software, 3 decode threads | not logged | — |
+| Main build (software) | 1080p60 | 180.7 % | 1.81 | FFmpeg software, 3 decode threads | not logged | `received_fps` dips to 56–58 |
 
 - HWx build uses about **3.5× less CPU at 720p60 and 4.4× less at 1080p60** than the software
   build.
 - At 1080p60 HWx build holds **59.4 fps with no stall** (`gap_max_ms` 27–39 ms), while the
-  V1.5 software build climbs to ~1.8 cores and its `received_fps` falls below 60.
+  software build climbs to ~1.8 cores and its `received_fps` falls below 60.
 - At 720p60 both are smooth; HWx build shows the occasional hitch too (one 415 ms gap during
   the startup/ramp window). The `dropped` counter is the renderer keeping the newest picture
   when the VPU decodes slightly ahead: `shown` itself stays at ~59 fps.
-- The V1.5 build does **not** log presented frames, so it has no shown-fps or dropped
+- The software build does **not** log presented frames, so it has no shown-fps or dropped
   figure — see the diagnostics note below.
 
 ### Diagnostics added in this fork
@@ -137,7 +137,8 @@ project backups.
 
 | Build | Base | Summary |
 | --- | --- | --- |
-| **V1.5-HWx-r3** (current) | LunaONE **V1.5** | Adds the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and a **quiet journal** by default. The exit hotkey no longer leaves the clock capped. 720p60 at 59.4 fps, 0.37 cores. |
+| **V1.6-HWx** (current) | LunaONE **V1.6** | The whole work rebased onto upstream V1.6, keeping its on-screen-keyboard rows. Hardware H.264 on the Hantro VPU (`v4l2request`, `drm_prime` frames), zero-copy by default, the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and the **quiet journal**. 720p60 at 59.4 fps, 0.37 cores. |
+| V1.5-HWx-r3 | LunaONE V1.5 | Adds the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and a **quiet journal** by default. The exit hotkey no longer leaves the clock capped. 720p60 at 59.4 fps, 0.37 cores. |
 | V1.5-HWx-r2 | LunaONE V1.5 | Launcher applies the system controller mapping (A/B and X/Y no longer swapped). |
 | V1.5-HWx | LunaONE V1.5 | The whole work rebased onto upstream V1.5. Hardware H.264, zero-copy by default, BT.601 colour match, the Import direct row, and a **static aarch64 FFmpeg 9.0** so the binary is self-contained. 720p60 at 59.4 fps, 0.37 cores. |
 | V1.4-HWx-r4 | LunaONE V1.4 | Adds the **Import direct (zéro copie)** Settings row and turns zero-copy on by default. 59.4 fps, 0.37 cores. |
