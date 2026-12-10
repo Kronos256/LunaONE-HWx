@@ -858,10 +858,45 @@ SDL_Texture* GlyphTexture(SDL_Renderer* renderer, std::uint64_t key, const std::
     return texture;
 }
 
+// The image textures are the only large ones: a cover is about a megabyte, a
+// full-screen backdrop several. They are cached by address and size, but the
+// library asks for new sizes as a tile animates and for a new backdrop each
+// time the selection moves, so the cache must not grow without a bound. It is
+// trimmed to a byte budget at the start of a frame, least recently used first,
+// when no draw of the previous frame still refers to the textures.
+struct CachedImage
+{
+    SDL_Texture* texture = nullptr;
+    std::size_t bytes = 0;
+    std::uint64_t used = 0;
+};
+std::unordered_map<std::string, CachedImage> g_image_textures;
+std::size_t g_image_bytes = 0;
+std::uint64_t g_frame = 0;
+// About three screens of art: the six visible covers and the two backdrops of a
+// cross-fade fit well inside it.
+constexpr std::size_t kMaximumImageBytes = 32 * 1024 * 1024;
+
+void TrimImageTextures()
+{
+    while (g_image_bytes > kMaximumImageBytes && !g_image_textures.empty())
+    {
+        auto oldest = g_image_textures.begin();
+        for (auto it = g_image_textures.begin(); it != g_image_textures.end(); ++it)
+            if (it->second.used < oldest->second.used) oldest = it;
+        g_image_bytes -= oldest->second.bytes;
+        if (oldest->second.texture) SDL_DestroyTexture(oldest->second.texture);
+        g_image_textures.erase(oldest);
+    }
+}
+
 SDL_Texture* ImageTexture(SDL_Renderer* renderer, const std::string& key, const Bitmap& picture, float radius)
 {
-    static std::unordered_map<std::string, SDL_Texture*> cache;
-    if (const auto found = cache.find(key); found != cache.end()) return found->second;
+    if (const auto found = g_image_textures.find(key); found != g_image_textures.end())
+    {
+        found->second.used = g_frame;
+        return found->second.texture;
+    }
     std::vector<std::uint32_t> pixels = picture.pixels;
     if (radius > 0)
     {
@@ -876,7 +911,9 @@ SDL_Texture* ImageTexture(SDL_Renderer* renderer, const std::string& key, const 
             }
     }
     SDL_Texture* texture = PixelsTexture(renderer, pixels.data(), picture.width, picture.height);
-    cache[key] = texture;
+    const std::size_t bytes = pixels.size() * sizeof(std::uint32_t);
+    g_image_textures[key] = CachedImage {texture, bytes, g_frame};
+    g_image_bytes += bytes;
     return texture;
 }
 
@@ -1042,6 +1079,10 @@ bool RenderGpu(SDL_Renderer* renderer, Fonts& fonts, const std::vector<Paint>& p
                const std::function<const Bitmap*(const std::string&, int, int)>& image, int width, int height)
 {
     if (!renderer || !RenderGeometry()) return false;
+    // A new frame: the least recently used image textures can go now, before
+    // anything of this frame refers to them.
+    ++g_frame;
+    TrimImageTextures();
     const auto& stops = ShadeStops();
     (void)stops;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
