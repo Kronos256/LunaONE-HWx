@@ -508,7 +508,17 @@ class Handheld final : public lunanx::ui::SceneHost
             return original;
         const auto key = address + "@" + std::to_string(width) + "x" + std::to_string(height);
         if (const auto found = sized_.find(key); found != sized_.end()) return &found->second;
-        if (sized_.size() > 60) sized_.clear();
+        // Keep a screen or two of resized art, not sixty entries: a backdrop
+        // entry is several megabytes, so a count alone would let a long session
+        // hold hundreds of them.
+        constexpr std::size_t kMaximumSizedBytes = 24 * 1024 * 1024;
+        const std::size_t bytes = static_cast<std::size_t>(width) * height * sizeof(std::uint32_t);
+        if (sized_bytes_ + bytes > kMaximumSizedBytes)
+        {
+            sized_.clear();
+            sized_bytes_ = 0;
+        }
+        sized_bytes_ += bytes;
         return &sized_.emplace(key, knulli::Resize(*original, width, height)).first->second;
     }
 
@@ -573,6 +583,7 @@ class Handheld final : public lunanx::ui::SceneHost
     std::deque<std::function<void()>> posted_;
     std::map<std::string, std::shared_ptr<knulli::Bitmap>> images_cache_;
     std::map<std::string, knulli::Bitmap> sized_;
+    std::size_t sized_bytes_ = 0;
     std::set<std::string> requested_;
     std::deque<std::string> queue_;
     std::mutex images_mutex_;
