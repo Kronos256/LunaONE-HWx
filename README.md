@@ -137,7 +137,8 @@ project backups.
 
 | Build | Base | Summary |
 | --- | --- | --- |
-| **V1.6-HWx** (current) | LunaONE **V1.6** | The whole work rebased onto upstream V1.6, keeping its on-screen-keyboard rows. Hardware H.264 on the Hantro VPU (`v4l2request`, `drm_prime` frames), zero-copy by default, the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and the **quiet journal**. 720p60 at 59.4 fps, 0.37 cores. |
+| **V1.6-HWx-r2** (current) | LunaONE **V1.6** | Translates the Settings rows this fork adds (they stayed in French in the English interface). Same binary otherwise. |
+| V1.6-HWx | LunaONE **V1.6** | The whole work rebased onto upstream V1.6, keeping its on-screen-keyboard rows. Hardware H.264 on the Hantro VPU (`v4l2request`, `drm_prime` frames), zero-copy by default, the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and the **quiet journal**. 720p60 at 59.4 fps, 0.37 cores. |
 | V1.5-HWx-r3 | LunaONE V1.5 | Adds the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and a **quiet journal** by default. The exit hotkey no longer leaves the clock capped. 720p60 at 59.4 fps, 0.37 cores. |
 | V1.5-HWx-r2 | LunaONE V1.5 | Launcher applies the system controller mapping (A/B and X/Y no longer swapped). |
 | V1.5-HWx | LunaONE V1.5 | The whole work rebased onto upstream V1.5. Hardware H.264, zero-copy by default, BT.601 colour match, the Import direct row, and a **static aarch64 FFmpeg 9.0** so the binary is self-contained. 720p60 at 59.4 fps, 0.37 cores. |
