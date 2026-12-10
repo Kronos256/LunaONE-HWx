@@ -126,6 +126,11 @@ struct PlaybackPreferences
     // Keep the full journal (per-10 s metrics, HTTP and page traffic) instead of
     // the quiet profile normal use gets. Writes far more to the SD card.
     bool detailed_logs = false;
+    // RK3566: draw the interface on the GPU (SDL's OpenGL ES renderer) instead
+    // of the software rasteriser, which cannot hold 60 fps on these SoCs. On by
+    // default; a software renderer, or a GPU that cannot take the paints, falls
+    // back to the rasteriser.
+    bool ui_gpu = true;
     // iPhone, iPad and Android: the on-screen controller during a game. Off,
     // nothing of it shows, not even its show/hide button.
     bool touch_controls = true;
@@ -205,6 +210,6 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
                                             bool text_size_choice = false, bool low_latency_choice = false,
                                             bool deblocking_choice = false, bool mouse_choice = true,
                                             const std::vector<int>& cpu_clocks = {},
-                                            const std::vector<int>& gpu_clocks = {});
+                                            const std::vector<int>& gpu_clocks = {}, bool gpu_ui_choice = false);
 const char* PlaybackSectionTitle(PlaybackSection section);
 }

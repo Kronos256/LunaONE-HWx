@@ -123,6 +123,9 @@ class SceneHost
     // The player offers the hardware/software decoder choice (KNULLI, which
     // may run on an RK3566 with V4L2 Request decoding).
     virtual bool DecoderChoice() { return false; }
+    // The player draws the interface on the GPU where it can (KNULLI on an
+    // RK3566, whose software rasteriser cannot hold 60 fps).
+    virtual bool GpuUiChoice() { return false; }
     // KNULLI/RK3566: the CPU and GPU frequencies a game may be capped to, in
     // MHz, highest first; empty where there is nothing to cap.
     virtual std::vector<int> CpuClockChoicesMhz() { return {}; }

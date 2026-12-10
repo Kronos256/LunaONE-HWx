@@ -136,6 +136,15 @@ class Handheld final : public lunanx::ui::SceneHost
         : window_(window), renderer_(renderer), folder_(std::move(folder)), fonts_(folder_), scene_(*this)
     {
         if (!fonts_.Ready()) lunanx::LogRuntimeEvent("knulli", "fonts_missing", folder_ + "/fonts");
+        // The interface is drawn on the GPU through SDL's renderer when it is
+        // OpenGL ES; the software rasteriser stays for a software renderer and
+        // as a runtime fallback. LUNAONE_UI_CPU=1 forces it, LUNAONE_UI_GPU=0
+        // disables the GPU path.
+        SDL_RendererInfo renderer_info {};
+        SDL_GetRendererInfo(renderer_, &renderer_info);
+        const std::string name = renderer_info.name ? renderer_info.name : "";
+        gpu_ui_ = name == "opengles2" && std::getenv("LUNAONE_UI_CPU") == nullptr &&
+                  !(std::getenv("LUNAONE_UI_GPU") && std::string(std::getenv("LUNAONE_UI_GPU")) == "0");
     }
 
     ~Handheld() override
@@ -168,6 +177,7 @@ class Handheld final : public lunanx::ui::SceneHost
                 SaveSnapshot();
                 break;
             }
+            const auto frame_start = std::chrono::steady_clock::now();
             SDL_Event event;
             while (SDL_PollEvent(&event)) Handle(event);
             RunPosted();
@@ -194,8 +204,19 @@ class Handheld final : public lunanx::ui::SceneHost
                 next_clock = now + std::chrono::seconds(30);
                 dirty_ = true;
             }
+            // Presenting (the renderer is created with SDL_RENDERER_PRESENTVSYNC)
+            // already waits for the display's vblank, so a drawn frame paces the
+            // loop itself. Sleeping a fixed 16 ms on top of that made each
+            // iteration about two vblanks long, so the interface ran at ~30 fps
+            // with uneven gaps (the "stutter"). Hold the loop near 60 Hz only for
+            // whatever time the frame did not already spend, so it stays at the
+            // display rate and still cannot spin when vsync is not honoured.
             if (dirty_ || scene_.Animating()) Draw();
-            SDL_Delay(16);
+            const auto spent = std::chrono::steady_clock::now() - frame_start;
+            const auto budget = std::chrono::milliseconds(16);
+            if (spent < budget)
+                SDL_Delay(static_cast<Uint32>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(budget - spent).count()));
         }
     }
 
@@ -260,6 +281,7 @@ class Handheld final : public lunanx::ui::SceneHost
     // The RK3566 CPU and GPU clocks a game may be capped to (empty elsewhere).
     std::vector<int> CpuClockChoicesMhz() override { return knulli::AvailableCpuMhz(); }
     std::vector<int> GpuClockChoicesMhz() override { return knulli::AvailableGpuMhz(); }
+    bool GpuUiChoice() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.
@@ -325,11 +347,22 @@ class Handheld final : public lunanx::ui::SceneHost
 
     void SaveSnapshot()
     {
+        // Draw a last frame and read the framebuffer back, so the snapshot shows
+        // what the GPU path drew as well as the software one.
+        capture_ = true;
         Draw();
-        if (!canvas_) return;
-        if (SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(
-                const_cast<std::uint32_t*>(canvas_->Pixels()), canvas_->Width(), canvas_->Height(), 32,
-                canvas_->Width() * 4, SDL_PIXELFORMAT_ARGB8888))
+        capture_ = false;
+    }
+
+    void SavePixels()
+    {
+        int width = 0, height = 0;
+        SDL_GetRendererOutputSize(renderer_, &width, &height);
+        if (width <= 0 || height <= 0) return;
+        std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+        if (SDL_RenderReadPixels(renderer_, nullptr, SDL_PIXELFORMAT_ARGB8888, pixels.data(), width * 4) != 0) return;
+        if (SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), width, height, 32, width * 4,
+                                                                     SDL_PIXELFORMAT_ARGB8888))
         {
             SDL_SaveBMP(surface, snapshot_path_.c_str());
             SDL_FreeSurface(surface);
@@ -428,19 +461,38 @@ class Handheld final : public lunanx::ui::SceneHost
         int width = 0, height = 0;
         SDL_GetRendererOutputSize(renderer_, &width, &height);
         if (width <= 0 || height <= 0) return;
+        const auto image = [this](const std::string& address, int w, int h) { return Image(address, w, h); };
+        const auto paints = scene_.Draw(static_cast<float>(width), static_cast<float>(height));
+        // The interface is drawn on the GPU through SDL's renderer when it can
+        // (OpenGL ES) and the setting is on; otherwise the software rasteriser
+        // fills a Canvas that is uploaded as one texture. LUNAONE_UI_CPU=1
+        // forces the software path, and the GPU path falls back for good the
+        // first frame it cannot take.
+        if (gpu_ui_ && lunanx::LoadPlaybackPreferences().ui_gpu)
+        {
+            SDL_SetRenderDrawColor(renderer_, 0x10, 0x0d, 0x1d, 255);
+            SDL_RenderClear(renderer_);
+            if (knulli::RenderGpu(renderer_, fonts_, paints, image, width, height))
+            {
+                if (capture_) SavePixels();
+                SDL_RenderPresent(renderer_);
+                return;
+            }
+            gpu_ui_ = false;
+        }
         if (!canvas_ || canvas_->Width() != width || canvas_->Height() != height)
         {
             canvas_ = std::make_unique<knulli::Canvas>(width, height);
             if (texture_) SDL_DestroyTexture(texture_);
             texture_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
         }
-        const auto paints = scene_.Draw(static_cast<float>(width), static_cast<float>(height));
         canvas_->Clear(0xff100d1d);
-        knulli::Render(*canvas_, fonts_, paints, [this](const std::string& address, int w, int h) { return Image(address, w, h); });
+        knulli::Render(*canvas_, fonts_, paints, image);
         if (!texture_) return;
         SDL_UpdateTexture(texture_, nullptr, canvas_->Pixels(), width * 4);
         SDL_RenderClear(renderer_);
         SDL_RenderCopy(renderer_, texture_, nullptr, nullptr);
+        if (capture_) SavePixels();
         SDL_RenderPresent(renderer_);
     }
 
@@ -508,6 +560,9 @@ class Handheld final : public lunanx::ui::SceneHost
     SDL_Texture* texture_ = nullptr;
     knulli::Bitmap logo_;
     bool running_ = true, dirty_ = true;
+    // Draw the interface on the GPU (SDL renderer) instead of the software rasteriser.
+    bool gpu_ui_ = false;
+    bool capture_ = false;
     bool snapshot_ = false;
     std::string snapshot_path_;
     std::chrono::steady_clock::time_point snapshot_at_ {};
