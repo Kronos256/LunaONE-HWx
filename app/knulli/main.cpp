@@ -526,7 +526,7 @@ class Handheld final : public lunanx::ui::SceneHost
     // small, and a picture is fetched again only once its texture is gone too.
     void TrimImages()
     {
-        constexpr std::size_t kMaximumOriginalBytes = 24 * 1024 * 1024;
+        constexpr std::size_t kMaximumOriginalBytes = 48 * 1024 * 1024;
         while (images_bytes_ > kMaximumOriginalBytes)
         {
             auto oldest = images_cache_.end();
