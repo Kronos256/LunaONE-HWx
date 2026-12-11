@@ -458,6 +458,7 @@ class Handheld final : public lunanx::ui::SceneHost
     void Draw()
     {
         dirty_ = false;
+        ++frame_;
         int width = 0, height = 0;
         SDL_GetRendererOutputSize(renderer_, &width, &height);
         if (width <= 0 || height <= 0) return;
@@ -503,7 +504,10 @@ class Handheld final : public lunanx::ui::SceneHost
         const knulli::Bitmap* original = nullptr;
         if (address == "lunaone:logo") original = logo_.width > 0 ? &logo_ : nullptr;
         else if (const auto found = images_cache_.find(address); found != images_cache_.end() && found->second)
+        {
+            images_used_[address] = frame_;
             original = found->second.get();
+        }
         if (!original || width <= 0 || height <= 0 || (width == original->width && height == original->height))
             return original;
         const auto key = address + "@" + std::to_string(width) + "x" + std::to_string(height);
@@ -520,6 +524,36 @@ class Handheld final : public lunanx::ui::SceneHost
         }
         sized_bytes_ += bytes;
         return &sized_.emplace(key, knulli::Resize(*original, width, height)).first->second;
+    }
+
+    // Keep the decoded originals under a byte budget, dropping the ones drawn
+    // longest ago first, so that browsing a large library for a long time does
+    // not hold every cover and backdrop in memory. An evicted address is also
+    // forgotten as requested, so ImageReady asks for it again when it is shown.
+    void TrimImages()
+    {
+        constexpr std::size_t kMaximumOriginalBytes = 128 * 1024 * 1024;
+        while (images_bytes_ > kMaximumOriginalBytes)
+        {
+            auto oldest = images_cache_.end();
+            std::uint64_t least = ~std::uint64_t(0);
+            for (auto it = images_cache_.begin(); it != images_cache_.end(); ++it)
+            {
+                if (!it->second) continue;
+                const auto used = images_used_.find(it->first);
+                const std::uint64_t when = used != images_used_.end() ? used->second : 0;
+                if (when < least)
+                {
+                    least = when;
+                    oldest = it;
+                }
+            }
+            if (oldest == images_cache_.end()) break;
+            images_bytes_ -= static_cast<std::size_t>(oldest->second->width) * oldest->second->height * sizeof(std::uint32_t);
+            requested_.erase(oldest->first);
+            images_used_.erase(oldest->first);
+            images_cache_.erase(oldest);
+        }
     }
 
     // Artwork from Amazon's image hosts, decoded off the interface thread.
@@ -555,7 +589,14 @@ class Handheld final : public lunanx::ui::SceneHost
             }
             catch (const std::exception&) {}
             Post([this, address, picture] {
+                if (const auto found = images_cache_.find(address); found != images_cache_.end() && found->second)
+                    images_bytes_ -=
+                        static_cast<std::size_t>(found->second->width) * found->second->height * sizeof(std::uint32_t);
+                if (picture)
+                    images_bytes_ += static_cast<std::size_t>(picture->width) * picture->height * sizeof(std::uint32_t);
                 images_cache_[address] = picture;
+                images_used_[address] = frame_;
+                TrimImages();
                 dirty_ = true;
             });
         }
@@ -582,6 +623,9 @@ class Handheld final : public lunanx::ui::SceneHost
     std::mutex posted_mutex_;
     std::deque<std::function<void()>> posted_;
     std::map<std::string, std::shared_ptr<knulli::Bitmap>> images_cache_;
+    std::map<std::string, std::uint64_t> images_used_;
+    std::size_t images_bytes_ = 0;
+    std::uint64_t frame_ = 0;
     std::map<std::string, knulli::Bitmap> sized_;
     std::size_t sized_bytes_ = 0;
     std::set<std::string> requested_;
