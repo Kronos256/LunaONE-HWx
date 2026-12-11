@@ -1385,7 +1385,7 @@ std::vector<PlaybackChoice> LibraryScene::SettingsChoices(const PlaybackPreferen
 {
     return PlaybackChoices(preferences, false, false, !host_.TouchScreen(), host_.TouchControls(), host_.KeyboardInGame(),
                            true, host_.LowLatencyChoice(), host_.DeblockingChoice(), host_.MouseInGame(),
-                           host_.GpuUiChoice());
+                           host_.GpuUiChoice(), host_.ArtworkCacheChoice());
 }
 
 // The settings screen, as on the Mac: categories on the left, the rows of the
