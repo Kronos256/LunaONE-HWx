@@ -137,7 +137,8 @@ project backups.
 
 | Build | Base | Summary |
 | --- | --- | --- |
-| **V1.6-HWx-r4** (current) | LunaONE **V1.6** | Keeps the interface's image caches bounded, so memory no longer climbs with the library: the GPU textures (32 MB), the resized images (24 MB) and the decoded originals (128 MB) are trimmed least-recently-drawn first, and the GPU path resizes a picture once. Same GPU interface as r3. |
+| **V1.6-HWx-r5** (current) | LunaONE **V1.6** | Artwork is no longer held twice: a cached GPU texture stands in for a picture whose decoded copy was released, so the decoded cache drops to 48 MB by default and a full browse peaks at about 257 MB instead of 318. Adds Settings > Advanced settings > Cache des jaquettes (24-128 MB). Same GPU interface as r4. |
+| V1.6-HWx-r4 | LunaONE **V1.6** | Bounds the interface's image caches (GPU textures 32 MB, resized images 24 MB, decoded originals 128 MB), so memory no longer climbs with the library. |
 | V1.6-HWx-r3 | LunaONE **V1.6** | Draws the interface on the GPU (SDL/OpenGL ES) instead of the software rasteriser, so it holds 60 fps instead of 5-15 (Settings › Advanced settings › Interface sur le GPU, on by default). Also a faster D-pad repeat and the frame-pacing fix. |
 | V1.6-HWx-r2 | LunaONE **V1.6** | Translates the Settings rows this fork adds (they stayed in French in the English interface). Same binary otherwise. |
 | V1.6-HWx | LunaONE **V1.6** | The whole work rebased onto upstream V1.6, keeping its on-screen-keyboard rows. Hardware H.264 on the Hantro VPU (`v4l2request`, `drm_prime` frames), zero-copy by default, the RK3566 **CPU/GPU clock caps** while a game runs (restored when it ends, when the app closes, and after a crash) and the **quiet journal**. 720p60 at 59.4 fps, 0.37 cores. |
