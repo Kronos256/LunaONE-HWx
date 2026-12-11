@@ -156,7 +156,7 @@ Your Amazon sign-in, settings and logs stay in LunaONE's private folder on your 
 
 ## For developers
 
-How it works, the source layout and build instructions are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Platform notes: [desktop](docs/DESKTOP.md) · [Android](docs/ANDROID.md) · [iPhone and iPad](docs/IPADOS.md) · [KNULLI](docs/KNULLI.md) · **[RK3566 hardware decoding](docs/HWDEC.md)**.
+How it works, the source layout and build instructions are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Platform notes: [desktop](docs/DESKTOP.md) · [Android](docs/ANDROID.md) · [iPhone and iPad](docs/IPADOS.md) · [KNULLI](docs/KNULLI.md) · **[RK3566 hardware decoding](docs/HWDEC.md)** · **[record of this fork's work](docs/HWX-FORK.md)**.
 
 ## License and credits
 
