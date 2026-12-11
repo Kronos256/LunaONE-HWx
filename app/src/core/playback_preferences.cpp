@@ -317,6 +317,9 @@ PlaybackPreferences LoadPlaybackPreferences()
                         // Then the GPU interface switch (on when absent).
                         bool ui_gpu = true;
                         if (file >> ui_gpu) extended.ui_gpu = ui_gpu;
+                        // Then the decoded-artwork cache size (48 MB when absent).
+                        int artwork_mb = 48;
+                        if (file >> artwork_mb && artwork_mb > 0) extended.artwork_cache_mb = artwork_mb;
                         return ValidPlaybackPreferences(extended) ? extended : settings;
                     }
                 }
@@ -352,7 +355,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.mouse_sensitivity << ' ' << settings.stick_sensitivity << ' ' << settings.keyboard_size << ' '
              << settings.keyboard_opacity << ' ' << settings.keyboard_x << ' ' << settings.keyboard_y << ' '
              << settings.zero_copy << ' ' << settings.cpu_max_mhz << ' ' << settings.gpu_max_mhz << ' '
-             << settings.detailed_logs << ' ' << settings.ui_gpu << '\n';
+             << settings.detailed_logs << ' ' << settings.ui_gpu << ' ' << settings.artwork_cache_mb << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     if (!settings.language.empty()) SetUiLanguage(settings.language);
@@ -406,7 +409,7 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
                                             bool filter_choice, bool fullscreen_choice, bool touch_choice,
                                             bool keyboard_choice, bool text_size_choice, bool low_latency_choice,
                                             bool deblocking_choice, bool mouse_choice, const std::vector<int>& cpu_clocks,
-                                            const std::vector<int>& gpu_clocks, bool gpu_ui_choice)
+                                            const std::vector<int>& gpu_clocks, bool gpu_ui_choice, bool artwork_cache_choice)
 {
     std::vector<PlaybackChoice> choices;
     auto section = PlaybackSection::General;
@@ -605,6 +608,14 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     {
         toggle("Interface sur le GPU", &PlaybackPreferences::ui_gpu, "Désactivé", "Activé");
         choices.back().note = Tr("Dessine l’interface avec le processeur graphique : bien plus fluide. À désactiver si l’affichage est incorrect.");
+    }
+    // How much memory the decoded artwork may hold: the pictures that are drawn
+    // live on as GPU textures, so a lower value trades re-loads for memory.
+    if (artwork_cache_choice)
+    {
+        const std::vector<int> megabytes {24, 48, 64, 96, 128};
+        numbers("Cache des jaquettes", &PlaybackPreferences::artwork_cache_mb, megabytes, " MB");
+        choices.back().note = Tr("Mémoire gardée pour les jaquettes décodées : plus la valeur est haute, moins l’interface recharge d’images en parcourant la bibliothèque.");
     }
     // Video optimization, under its own heading, on by default. Kronos256
     // found that both make the picture cleaner and smoother on some Anbernic

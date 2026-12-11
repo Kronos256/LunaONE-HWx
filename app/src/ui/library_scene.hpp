@@ -126,6 +126,9 @@ class SceneHost
     // The player draws the interface on the GPU where it can (KNULLI on an
     // RK3566, whose software rasteriser cannot hold 60 fps).
     virtual bool GpuUiChoice() { return false; }
+    // The player offers a size for the decoded-artwork cache (KNULLI, whose GPU
+    // interface keeps art as textures, so the decoded copies are a trade-off).
+    virtual bool ArtworkCacheChoice() { return false; }
     // KNULLI/RK3566: the CPU and GPU frequencies a game may be capped to, in
     // MHz, highest first; empty where there is nothing to cap.
     virtual std::vector<int> CpuClockChoicesMhz() { return {}; }

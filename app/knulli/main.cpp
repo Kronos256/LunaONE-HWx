@@ -285,6 +285,7 @@ class Handheld final : public lunanx::ui::SceneHost
     std::vector<int> CpuClockChoicesMhz() override { return knulli::AvailableCpuMhz(); }
     std::vector<int> GpuClockChoicesMhz() override { return knulli::AvailableGpuMhz(); }
     bool GpuUiChoice() override { return true; }
+    bool ArtworkCacheChoice() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
     // No web browser: the sign-in uses the QR code, scanned with a phone.
@@ -462,7 +463,9 @@ class Handheld final : public lunanx::ui::SceneHost
     {
         dirty_ = false;
         ++frame_;
-        ui_gpu_ = lunanx::LoadPlaybackPreferences().ui_gpu;
+        const auto preferences = lunanx::LoadPlaybackPreferences();
+        ui_gpu_ = preferences.ui_gpu;
+        artwork_cache_mb_ = preferences.artwork_cache_mb;
         int width = 0, height = 0;
         SDL_GetRendererOutputSize(renderer_, &width, &height);
         if (width <= 0 || height <= 0) return;
@@ -536,8 +539,10 @@ class Handheld final : public lunanx::ui::SceneHost
     // small, and a picture is fetched again only once its texture is gone too.
     void TrimImages()
     {
-        constexpr std::size_t kMaximumOriginalBytes = 48 * 1024 * 1024;
-        while (images_bytes_ > kMaximumOriginalBytes)
+        // The size the player chose for the decoded artwork, in MB.
+        const std::size_t budget =
+            static_cast<std::size_t>(std::clamp(artwork_cache_mb_, 8, 256)) * 1024 * 1024;
+        while (images_bytes_ > budget)
         {
             auto oldest = images_cache_.end();
             std::uint64_t least = ~std::uint64_t(0);
@@ -619,6 +624,8 @@ class Handheld final : public lunanx::ui::SceneHost
     bool gpu_ui_ = false;
     // The "Interface sur le GPU" setting, read once a frame.
     bool ui_gpu_ = true;
+    // The "Cache des jaquettes" setting, in MB, read once a frame.
+    int artwork_cache_mb_ = 48;
     bool capture_ = false;
     bool snapshot_ = false;
     std::string snapshot_path_;
