@@ -14,6 +14,7 @@
 #include <vector>
 
 struct SDL_Renderer;
+struct SDL_Texture;
 
 namespace lunaone::knulli
 {
@@ -130,5 +131,12 @@ void Render(Canvas& canvas, Fonts& fonts, const std::vector<lunanx::ui::Paint>& 
 bool RenderGpu(SDL_Renderer* renderer, Fonts& fonts, const std::vector<lunanx::ui::Paint>& paints,
                const std::function<const Bitmap*(const std::string& address, int width, int height)>& image,
                int width, int height);
+
+// Whether a texture for this address is cached, so the host can consider the
+// picture ready even after it has released the decoded one.
+bool HasTexture(const std::string& address);
+// The largest cached texture for the address (its size in *width, *height), or
+// null. The caller draws it scaled when it no longer has the decoded picture.
+SDL_Texture* AddressTexture(const std::string& address, int* width, int* height);
 
 } // namespace lunaone::knulli

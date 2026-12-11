@@ -873,9 +873,28 @@ struct CachedImage
 std::unordered_map<std::string, CachedImage> g_image_textures;
 std::size_t g_image_bytes = 0;
 std::uint64_t g_frame = 0;
+// Which cached textures belong to an address. As long as one is cached, the
+// address can be answered to the host even when its decoded picture has been
+// released, so the picture does not have to be kept for the whole session.
+std::unordered_map<std::string, std::vector<std::string>> g_address_textures;
 // About three screens of art: the six visible covers and the two backdrops of a
 // cross-fade fit well inside it.
 constexpr std::size_t kMaximumImageBytes = 32 * 1024 * 1024;
+
+std::string AddressOfKey(const std::string& key)
+{
+    const auto at = key.rfind('@');
+    return at == std::string::npos ? key : key.substr(0, at);
+}
+
+void ForgetImageTexture(const std::string& key)
+{
+    const auto found = g_address_textures.find(AddressOfKey(key));
+    if (found == g_address_textures.end()) return;
+    auto& keys = found->second;
+    keys.erase(std::remove(keys.begin(), keys.end(), key), keys.end());
+    if (keys.empty()) g_address_textures.erase(found);
+}
 
 void TrimImageTextures()
 {
@@ -886,6 +905,7 @@ void TrimImageTextures()
             if (it->second.used < oldest->second.used) oldest = it;
         g_image_bytes -= oldest->second.bytes;
         if (oldest->second.texture) SDL_DestroyTexture(oldest->second.texture);
+        ForgetImageTexture(oldest->first);
         g_image_textures.erase(oldest);
     }
 }
@@ -917,9 +937,11 @@ SDL_Texture* ImageTexture(SDL_Renderer* renderer, const std::string& key, const 
             }
     }
     SDL_Texture* texture = PixelsTexture(renderer, pixels.data(), picture.width, picture.height);
+    if (!texture) return nullptr;
     const std::size_t bytes = pixels.size() * sizeof(std::uint32_t);
     g_image_textures[key] = CachedImage {texture, bytes, g_frame};
     g_image_bytes += bytes;
+    g_address_textures[AddressOfKey(key)].push_back(key);
     return texture;
 }
 
@@ -1146,28 +1168,47 @@ bool RenderGpu(SDL_Renderer* renderer, Fonts& fonts, const std::vector<Paint>& p
         case Paint::Kind::Image:
         {
             const Bitmap* picture = image(paint.text, 0, 0);
-            if (!picture || picture->width <= 0 || picture->height <= 0) break;
-            const float iw = static_cast<float>(picture->width), ih = static_cast<float>(picture->height);
-            const float scale = paint.fit ? std::min(box.w / iw, box.h / ih) : std::max(box.w / iw, box.h / ih);
-            const int shown_w = std::max(1, static_cast<int>(std::lround(iw * scale)));
-            const int shown_h = std::max(1, static_cast<int>(std::lround(ih * scale)));
-            const std::string key = paint.text + "@" + std::to_string(shown_w) + "x" + std::to_string(shown_h) + "r" +
-                                    std::to_string(static_cast<int>(std::lround(paint.radius)));
-            // Resize only when the texture is not cached yet, and let the bitmap
-            // go once it is uploaded: the texture cache above is what keeps it,
-            // so the player's own resized-image cache does not hold a second
-            // copy of every picture. A cached picture is never resized again.
-            SDL_Texture* texture = CachedImageTexture(key);
-            if (!texture)
+            int shown_w = 0, shown_h = 0;
+            SDL_Texture* texture = nullptr;
+            if (picture && picture->width > 0 && picture->height > 0)
             {
-                Bitmap resized;
-                const Bitmap* sized = picture;
-                if (shown_w != picture->width || shown_h != picture->height)
+                const float iw = static_cast<float>(picture->width), ih = static_cast<float>(picture->height);
+                const float scale = paint.fit ? std::min(box.w / iw, box.h / ih) : std::max(box.w / iw, box.h / ih);
+                shown_w = std::max(1, static_cast<int>(std::lround(iw * scale)));
+                shown_h = std::max(1, static_cast<int>(std::lround(ih * scale)));
+                const std::string key = paint.text + "@" + std::to_string(shown_w) + "x" + std::to_string(shown_h) +
+                                        "r" + std::to_string(static_cast<int>(std::lround(paint.radius)));
+                // Resize only when the texture is not cached yet, and let the bitmap
+                // go once it is uploaded: the texture cache above is what keeps it,
+                // so the player's own resized-image cache does not hold a second
+                // copy of every picture. A cached picture is never resized again.
+                texture = CachedImageTexture(key);
+                if (!texture)
                 {
-                    resized = Resize(*picture, shown_w, shown_h);
-                    sized = &resized;
+                    Bitmap resized;
+                    const Bitmap* sized = picture;
+                    if (shown_w != picture->width || shown_h != picture->height)
+                    {
+                        resized = Resize(*picture, shown_w, shown_h);
+                        sized = &resized;
+                    }
+                    texture = ImageTexture(renderer, key, *sized, paint.radius);
                 }
-                texture = ImageTexture(renderer, key, *sized, paint.radius);
+            }
+            else
+            {
+                // The decoded picture has been released but a texture of it is
+                // still cached: draw the largest one scaled, so the picture is
+                // not fetched again for a size that is already on the GPU.
+                int tex_w = 0, tex_h = 0;
+                texture = AddressTexture(paint.text, &tex_w, &tex_h);
+                if (texture && tex_w > 0 && tex_h > 0)
+                {
+                    const float iw = static_cast<float>(tex_w), ih = static_cast<float>(tex_h);
+                    const float scale = paint.fit ? std::min(box.w / iw, box.h / ih) : std::max(box.w / iw, box.h / ih);
+                    shown_w = std::max(1, static_cast<int>(std::lround(iw * scale)));
+                    shown_h = std::max(1, static_cast<int>(std::lround(ih * scale)));
+                }
             }
             if (!texture) break;
             const int left = static_cast<int>(std::lround(box.x + (box.w - shown_w) / 2));
@@ -1223,5 +1264,36 @@ bool RenderGpu(SDL_Renderer* renderer, Fonts& fonts, const std::vector<Paint>& p
     (void)width;
     (void)height;
     return true;
+}
+
+bool HasTexture(const std::string& address)
+{
+    const auto found = g_address_textures.find(address);
+    return found != g_address_textures.end() && !found->second.empty();
+}
+
+SDL_Texture* AddressTexture(const std::string& address, int* width, int* height)
+{
+    const auto found = g_address_textures.find(address);
+    if (found == g_address_textures.end()) return nullptr;
+    // The largest cached texture for the address, so a draw at another size is
+    // scaled down rather than up.
+    std::string best;
+    std::size_t best_bytes = 0;
+    for (const auto& key : found->second)
+    {
+        const auto entry = g_image_textures.find(key);
+        if (entry == g_image_textures.end() || !entry->second.texture) continue;
+        if (best.empty() || entry->second.bytes > best_bytes)
+        {
+            best = key;
+            best_bytes = entry->second.bytes;
+        }
+    }
+    if (best.empty()) return nullptr;
+    g_image_textures[best].used = g_frame;
+    SDL_Texture* texture = g_image_textures[best].texture;
+    SDL_QueryTexture(texture, nullptr, nullptr, width, height);
+    return texture;
 }
 } // namespace lunaone::knulli

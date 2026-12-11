@@ -240,6 +240,9 @@ class Handheld final : public lunanx::ui::SceneHost
     {
         if (address == "lunaone:logo") return logo_.width > 0;
         if (const auto found = images_cache_.find(address); found != images_cache_.end()) return found->second != nullptr;
+        // A texture on the GPU is enough to draw it, even once the decoded
+        // picture has been released, so the picture is not fetched again.
+        if (gpu_ui_ && ui_gpu_ && knulli::HasTexture(address)) return true;
         if (requested_.insert(address).second)
         {
             {
@@ -459,6 +462,7 @@ class Handheld final : public lunanx::ui::SceneHost
     {
         dirty_ = false;
         ++frame_;
+        ui_gpu_ = lunanx::LoadPlaybackPreferences().ui_gpu;
         int width = 0, height = 0;
         SDL_GetRendererOutputSize(renderer_, &width, &height);
         if (width <= 0 || height <= 0) return;
@@ -469,7 +473,7 @@ class Handheld final : public lunanx::ui::SceneHost
         // fills a Canvas that is uploaded as one texture. LUNAONE_UI_CPU=1
         // forces the software path, and the GPU path falls back for good the
         // first frame it cannot take.
-        if (gpu_ui_ && lunanx::LoadPlaybackPreferences().ui_gpu)
+        if (gpu_ui_ && ui_gpu_)
         {
             SDL_SetRenderDrawColor(renderer_, 0x10, 0x0d, 0x1d, 255);
             SDL_RenderClear(renderer_);
@@ -527,12 +531,12 @@ class Handheld final : public lunanx::ui::SceneHost
     }
 
     // Keep the decoded originals under a byte budget, dropping the ones drawn
-    // longest ago first, so that browsing a large library for a long time does
-    // not hold every cover and backdrop in memory. An evicted address is also
-    // forgotten as requested, so ImageReady asks for it again when it is shown.
+    // longest ago first. On the GPU path the pictures that have been drawn live
+    // on as textures, so an original is only needed to build one: this stays
+    // small, and a picture is fetched again only once its texture is gone too.
     void TrimImages()
     {
-        constexpr std::size_t kMaximumOriginalBytes = 128 * 1024 * 1024;
+        constexpr std::size_t kMaximumOriginalBytes = 24 * 1024 * 1024;
         while (images_bytes_ > kMaximumOriginalBytes)
         {
             auto oldest = images_cache_.end();
@@ -613,6 +617,8 @@ class Handheld final : public lunanx::ui::SceneHost
     bool running_ = true, dirty_ = true;
     // Draw the interface on the GPU (SDL renderer) instead of the software rasteriser.
     bool gpu_ui_ = false;
+    // The "Interface sur le GPU" setting, read once a frame.
+    bool ui_gpu_ = true;
     bool capture_ = false;
     bool snapshot_ = false;
     std::string snapshot_path_;
