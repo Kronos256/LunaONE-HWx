@@ -1923,7 +1923,8 @@ void LibraryScene::DrawSettings()
             if (portrait_)
             {
                 // Upright, a tap opens the category.
-                const auto& rows = SettingsCategories()[i].rows;
+                const auto current_categories = SettingsCategories();
+                const auto& rows = current_categories[i].rows;
                 const auto first = std::ranges::find_if(rows, [](const SettingsEntry& entry) { return entry.kind < 3; });
                 settings_column_ = 1;
                 settings_row_ = first == rows.end() ? 0 : static_cast<int>(first - rows.begin());
