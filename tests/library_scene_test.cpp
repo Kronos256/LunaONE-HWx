@@ -2,15 +2,19 @@
 // The shared Windows and Linux library, driven without a window or network.
 
 #include "core/i18n.hpp"
+#include "core/http_client.hpp"
+#include "core/update_check.hpp"
 #include "ui/library_scene.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <ctime>
 #include <deque>
 #include <filesystem>
+#include <mutex>
 #include <thread>
 
 namespace
@@ -20,7 +24,21 @@ using namespace lunanx;
 class Host final : public ui::SceneHost
 {
   public:
-    void Post(std::function<void()> task) override { tasks.push_back(std::move(task)); }
+    void Post(std::function<void()> task) override
+    {
+        std::lock_guard lock(tasks_mutex);
+        tasks.push_back(std::move(task));
+        tasks_ready.notify_one();
+    }
+    void RunNextTask()
+    {
+        std::unique_lock lock(tasks_mutex);
+        assert(tasks_ready.wait_for(lock, std::chrono::seconds(5), [this] { return !tasks.empty(); }));
+        auto task = std::move(tasks.front());
+        tasks.pop_front();
+        lock.unlock();
+        task();
+    }
     void Redraw() override { ++redraws; }
     float TextWidth(const std::string& text, float size, ui::Font) override { return text.size() * size * .55f; }
     float TextHeight(const std::string&, float size, ui::Font, float) override { return size * 1.3f; }
@@ -30,12 +48,19 @@ class Host final : public ui::SceneHost
     bool Fullscreen() override { return fullscreen; }
     void SetFullscreen(bool value) override { fullscreen = value; }
     bool TouchScreen() override { return touch; }
-    void OpenUrl(const std::string&) override {}
+    bool OpenUrl(const std::string& address) override { opened = address; return browser; }
+    bool SignInActions() override { return sign_in_actions; }
+    bool CopyText(const std::string& text) override { copied = text; return clipboard; }
+    std::string DeviceCountry() override { return country; }
     void Quit() override { quit = true; }
     std::string SystemStatus() override { return "12:00 · LAN"; }
 
     std::deque<std::function<void()>> tasks;
+    std::mutex tasks_mutex;
+    std::condition_variable tasks_ready;
     std::vector<std::string> played;
+    std::string country, opened, copied;
+    bool sign_in_actions = true, browser = true, clipboard = true;
     int redraws = 0;
     bool fullscreen = false;
     bool touch = false;
@@ -57,6 +82,42 @@ auto Find(const std::vector<ui::Paint>& paints, const std::string& text)
     });
 }
 } // namespace
+
+// Keep the first-login test offline while using the production device-code flow.
+namespace lunanx
+{
+HttpResponse HttpClient::Request(const std::string& method, const std::string& url, const std::string&,
+                                 const std::vector<std::string>&, const std::string&, long, long) const
+{
+    assert(method == "POST" && url.starts_with("https://api.amazon.es/auth/"));
+    if (url.ends_with("/create/codepair"))
+        return {200, R"({"public_code":"ABCDE","private_code":"test-private","expires_in":30,"polling_interval_in_seconds":1})", {}};
+    assert(url.ends_with("/register"));
+    return {401, R"({"response":{"error":{"code":"Unauthorized"}}})", {}};
+}
+
+HttpResponse HttpClient::Get(const std::string&, const std::string&, const std::vector<std::string>&, long, long) const
+{
+    std::abort();
+}
+
+HttpResponse HttpClient::Post(const std::string&, const std::string&, const std::vector<std::string>&, const std::string&) const
+{
+    std::abort();
+}
+
+void HttpClient::DownloadToFile(const std::string&, const std::string&, const std::string&,
+                               const std::vector<std::string>&, const std::function<void(long long, long long)>&,
+                               const std::function<bool()>&) const
+{
+    std::abort();
+}
+
+int HttpClient::MeasureTcpHandshakeLatencyMs(const std::string&, long) const noexcept
+{
+    std::abort();
+}
+} // namespace lunanx
 
 int main()
 {
@@ -89,9 +150,10 @@ int main()
     // As on the TV: the sections in capitals in the header, no Play button
     // and no game line under the wall, the name and version at the bottom.
     assert(HasText(paints, "Jeu 1") && HasText(paints, "TOUS LES JEUX") && !HasText(paints, "▶"));
-    assert(HasText(paints, "L U N A O N E") && Find(paints, "V2.0") != paints.end());
+    const auto version_label = VersionLabel();
+    assert(HasText(paints, "L U N A O N E") && Find(paints, version_label) != paints.end());
     // The version as small as the time and plan under it.
-    assert(Find(paints, "V2.0")->size == Find(paints, "12:00 · LAN")->size);
+    assert(Find(paints, version_label)->size == Find(paints, "12:00 · LAN")->size);
     // The space behind it, under the header and the footer too.
     assert(std::ranges::count_if(paints, [](const auto& paint) { return paint.kind == ui::Paint::Kind::Space; }) == 3);
     // A wall of covers, their titles under them in capitals: seven a row on
@@ -272,7 +334,8 @@ int main()
     host.touch = false;
     for (int i = 0; i < 4; ++i) scene.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
     paints = scene.Draw(1280, 720);
-    assert(HasText(paints, "À propos") && HasText(paints, "LunaONE  V2.0") &&
+    const auto about_version = "LunaONE  " + version_label;
+    assert(HasText(paints, "À propos") && HasText(paints, about_version) &&
            HasText(paints, "Projet non affilié à Amazon ni à Amazon Luna."));
     // The LunaONE logo under the disclaimer, on the left like it; no
     // navigation hints along the bottom.
@@ -286,7 +349,7 @@ int main()
     }
     {
         // The version is information only: clicking it does nothing.
-        const auto version = Find(paints, "LunaONE  V2.0");
+        const auto version = Find(paints, about_version);
         assert(version != paints.end());
         scene.Click(version->box.x + version->box.w / 2, version->box.y + version->box.h / 2, 1);
         assert(scene.SettingsOpen() && !scene.PanelOpen());
@@ -430,6 +493,59 @@ int main()
         assert(std::ranges::none_of(drawn, [](const auto& paint) {
             return paint.text.find("Clavier") != std::string::npos || paint.text.find("Quitter") != std::string::npos;
         }));
+    }
+
+    // The device code offers two actions without replacing the Amazon QR.
+    {
+        Host signed_out;
+        signed_out.country = "PT";
+        ui::LibraryScene login(signed_out);
+        login.Start();
+        auto drawn = login.Draw(1280, 720);
+        assert(UiLanguage() == "pt" && HasText(drawn, "Portugal"));
+        assert(Find(drawn, "Copiar código") == drawn.end());
+        SetUiLanguage("fr");
+        login.Navigate(ui::Move::Down, ui::InputDevice::Keyboard);
+        login.Navigate(ui::Move::Activate, ui::InputDevice::Keyboard);
+        signed_out.RunNextTask();
+
+        const std::string address = "https://www.amazon.es/code";
+        const auto once = [](const auto& frame) {
+            return std::ranges::count_if(frame, [](const auto& paint) {
+                return paint.kind == ui::Paint::Kind::Rect && paint.color == 0xffffffff &&
+                       paint.box.w == paint.box.h && paint.box.w > 100;
+            }) == 1;
+        };
+        drawn = login.Draw(1280, 720);
+        assert(once(drawn) && HasText(drawn, address) && HasText(drawn, "ABCDE"));
+        login.Navigate(ui::Move::Activate, ui::InputDevice::Gamepad);
+        assert(signed_out.opened == address);
+        login.Navigate(ui::Move::Down, ui::InputDevice::Gamepad);
+        login.Navigate(ui::Move::Activate, ui::InputDevice::Gamepad);
+        assert(signed_out.copied == "ABCDE");
+        drawn = login.Draw(390, 844);
+        assert(once(drawn) && HasText(drawn, "Code copié."));
+        const auto link = Find(drawn, address);
+        assert(link != drawn.end() && link->box.x + link->box.w <= 390 && link->box.y + link->box.h < 844);
+        signed_out.browser = false;
+        login.Click(link->box.x + link->box.w / 2, link->box.y + link->box.h / 2, 1);
+        drawn = login.Draw(390, 844);
+        assert(once(drawn) && HasText(drawn, "Scanne le QR code pour ouvrir Amazon sur ton téléphone."));
+
+        signed_out.clipboard = false;
+        const auto copy = Find(drawn, "Copier le code");
+        assert(copy != drawn.end());
+        login.Click(copy->box.x + copy->box.w / 2, copy->box.y + copy->box.h / 2, 1);
+        drawn = login.Draw(390, 844);
+        assert(once(drawn) && HasText(drawn, "Impossible de copier le code."));
+
+        signed_out.sign_in_actions = false;
+        drawn = login.Draw(640, 480);
+        assert(once(drawn) && HasText(drawn, address) && HasText(drawn, "ABCDE") && !HasText(drawn, "Copier le code"));
+        assert(login.Escape());
+        signed_out.RunNextTask();
+        drawn = login.Draw(640, 480);
+        assert(!once(drawn) && !HasText(drawn, "ABCDE") && HasText(drawn, "Opération annulée."));
     }
 
     // Held upright: the header in two rows, three covers a row under it, the

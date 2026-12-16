@@ -260,6 +260,8 @@ const std::vector<AmazonMarket>& AmazonMarkets()
         // Pays sans boutique Amazon propre (voir AmazonMarket::domain), langues par défaut de Luna.
         {"at", "Autriche (amazon.de)", "de", "A1PA6795UKMFR9", "de", "Österreich",
          "de", "de", "AT", "de_DE", "Europe/Vienna"},
+        // Keep the saved "pt" country and the current Spanish endpoints until Amazon confirms
+        // the Portuguese marketplace and its Luna and device-sign-in endpoints.
         {"pt", "Portugal (amazon.es)", "es", "A1RKKUPIHCS9HS", "pt", "Portugal",
          "es", "es", "PT", "pt_PT", "Europe/Lisbon"},
         {"lu", "Luxembourg (amazon.de)", "de", "A1PA6795UKMFR9", "fr", "Lëtzebuerg",

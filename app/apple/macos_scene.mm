@@ -145,9 +145,16 @@ class Host final : public lunanx::ui::SceneHost
         lunaone::apple::SetBorderlessFullscreen(controller_.window, fullscreen);
         Redraw();
     }
-    void OpenUrl(const std::string& address) override
+    bool OpenUrl(const std::string& address) override
     {
-        if (NSURL* url = [NSURL URLWithString:Text(address)]) [NSWorkspace.sharedWorkspace openURL:url];
+        NSURL* url = [NSURL URLWithString:Text(address)];
+        return url && [NSWorkspace.sharedWorkspace openURL:url];
+    }
+    bool CopyText(const std::string& text) override
+    {
+        NSPasteboard* clipboard = NSPasteboard.generalPasteboard;
+        [clipboard clearContents];
+        return [clipboard setString:Text(text) forType:NSPasteboardTypeString];
     }
     // « Quitter LunaONE » in the settings, or the end of an update.
     void Quit() override

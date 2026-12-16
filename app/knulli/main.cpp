@@ -255,8 +255,9 @@ class Handheld final : public lunanx::ui::SceneHost
     float InterfaceScale() override { return 1.2f; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
-    // No web browser: the sign-in uses the QR code, scanned with a phone.
-    void OpenUrl(const std::string&) override {}
+    // KNULLI hands the sign-in over to a phone via the QR code.
+    bool OpenUrl(const std::string&) override { return false; }
+    bool SignInActions() override { return false; }
     void Quit() override { running_ = false; }
 
     std::string SystemStatus() override

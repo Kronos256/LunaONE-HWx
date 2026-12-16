@@ -151,7 +151,8 @@ class Host final : public lunanx::ui::SceneHost
     }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
-    void OpenUrl(const std::string& address) override { CallString("openUrl", address); }
+    bool OpenUrl(const std::string& address) override { return CallAction("openUrl", address); }
+    bool CopyText(const std::string& text) override { return CallAction("copyText", text); }
     void Quit() override { CallVoid("quit"); }
     std::string SystemStatus() override { return CallText("status"); }
     std::string DeviceCountry() override { return CallText("country"); }
@@ -203,17 +204,18 @@ class Host final : public lunanx::ui::SceneHost
             Clear(env);
         }
     }
-    void CallString(const char* name, const std::string& argument)
+    bool CallAction(const char* name, const std::string& argument)
     {
         JNIEnv* env = Env();
-        if (!env) return;
-        if (const auto method = Method(env, name, "(Ljava/lang/String;)V"))
-        {
-            auto value = Text(env, argument);
-            env->CallStaticVoidMethod(view_class, method, value);
-            env->DeleteLocalRef(value);
-            Clear(env);
-        }
+        if (!env) return false;
+        const auto method = Method(env, name, "(Ljava/lang/String;)Z");
+        if (!method) return false;
+        auto value = Text(env, argument);
+        const bool succeeded = env->CallStaticBooleanMethod(view_class, method, value);
+        env->DeleteLocalRef(value);
+        if (!env->ExceptionCheck()) return succeeded;
+        Clear(env);
+        return false;
     }
     std::string CallText(const char* name)
     {

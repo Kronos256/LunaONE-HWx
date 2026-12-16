@@ -135,10 +135,18 @@ class Host final : public lunanx::ui::SceneHost
     }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
-    void OpenUrl(const std::string& address) override
+    bool OpenUrl(const std::string& address) override
     {
-        if (NSURL* url = [NSURL URLWithString:Text(address)])
-            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        NSURL* url = [NSURL URLWithString:Text(address)];
+        UIApplication* application = UIApplication.sharedApplication;
+        if (!url || ![application canOpenURL:url]) return false;
+        [application openURL:url options:@{} completionHandler:nil];
+        return true;
+    }
+    bool CopyText(const std::string& text) override
+    {
+        UIPasteboard.generalPasteboard.string = Text(text);
+        return true;
     }
     // « Quitter LunaONE » in the settings: the settings are already saved,
     // so end once the tap has been handled.

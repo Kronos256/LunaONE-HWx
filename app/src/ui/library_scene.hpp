@@ -147,7 +147,9 @@ class SceneHost
     virtual std::string FullscreenKey() { return "F11"; }
     virtual bool Fullscreen() = 0;
     virtual void SetFullscreen(bool fullscreen) = 0;
-    virtual void OpenUrl(const std::string& address) = 0;
+    virtual bool OpenUrl(const std::string& address) = 0;
+    virtual bool SignInActions() { return true; }
+    virtual bool CopyText(const std::string&) { return false; }
     virtual void Quit() = 0;
     // Android installs an update through its own installer: the host
     // downloads the release's file and opens it.
@@ -252,6 +254,7 @@ class LibraryScene
 
     void DrawLoading();
     void DrawLogin();
+    void DrawSignInCode(float top);
     void DrawLibrary();
     void DrawHeader();
     void DrawMarkets();

@@ -65,7 +65,8 @@ final class SceneView extends View {
     interface Owner {
         void play(String title, String cover);
         void installUpdate();
-        void openUrl(String address);
+        boolean openUrl(String address);
+        boolean copyText(String text);
         void quit();
         String status();
     }
@@ -166,8 +167,12 @@ final class SceneView extends View {
         if (current != null) current.owner.play(title, cover);
     }
 
-    private static void openUrl(String address) {
-        if (current != null) current.owner.openUrl(address);
+    private static boolean openUrl(String address) {
+        return current != null && current.owner.openUrl(address);
+    }
+
+    private static boolean copyText(String text) {
+        return current != null && current.owner.copyText(text);
     }
 
     private static void quit() {

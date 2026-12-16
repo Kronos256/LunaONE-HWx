@@ -266,9 +266,17 @@ class Desktop final : public lunanx::ui::SceneHost
         fullscreen_ = fullscreen;
     }
 
-    void OpenUrl(const std::string& address) override
+    bool OpenUrl(const std::string& address) override
     {
-        gtk_show_uri_on_window(GTK_WINDOW(window_), address.c_str(), GDK_CURRENT_TIME, nullptr);
+        return gtk_show_uri_on_window(GTK_WINDOW(window_), address.c_str(), GDK_CURRENT_TIME, nullptr);
+    }
+
+    bool CopyText(const std::string& text) override
+    {
+        auto* clipboard = gtk_widget_get_clipboard(window_, GDK_SELECTION_CLIPBOARD);
+        if (!clipboard) return false;
+        gtk_clipboard_set_text(clipboard, text.c_str(), -1);
+        return true;
     }
 
     void Quit() override { gtk_widget_destroy(window_); }

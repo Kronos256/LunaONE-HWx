@@ -2,7 +2,7 @@
   <img width="300" alt="LunaONE logo" src="app/resources/LunaONEIcon.png" />
 </p>
 
-<h1 align="center">LunaONE V2.0</h1>
+<h1 align="center">LunaONE V2.0.1</h1>
 
 <p align="center">
   <strong>Amazon Luna as a native app, on almost any device with an internet connection.</strong><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V2.0" src="https://img.shields.io/badge/download-V2.0-7c4dff"></a>
+  <a href="https://github.com/kazar-root/LunaONE/releases/latest"><img alt="Download V2.0.1" src="https://img.shields.io/badge/download-V2.0.1-7c4dff"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-5b3fd6"></a>
 </p>
 
@@ -23,7 +23,7 @@
 
 ## What is LunaONE?
 
-LunaONE plays your **Amazon Luna** games in a real app instead of a web browser. Sign in once by scanning a QR code, browse the catalog, press Play.
+LunaONE plays your **Amazon Luna** games in a real app instead of a web browser. Sign in once with an Amazon code, browse the catalog, and press Play. Scan the QR code with another device, or open the Amazon link and copy the code directly on a computer or mobile device.
 
 Play the way you like:
 - **a controller**: Xbox, PlayStation, Nintendo or 8BitDo, over USB or Bluetooth;
@@ -32,21 +32,25 @@ Play the way you like:
 
 ## Download
 
-**[Get LunaONE V2.0](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
+**[Get LunaONE V2.0.1](https://github.com/kazar-root/LunaONE/releases/latest)**. Each file of the release is for one device:
 
 | Device | File |
 | --- | --- |
-| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V2.0-macOS-universal.zip` |
+| Mac (Apple Silicon and Intel, macOS 13+) | `LunaONE-V2.0.1-macOS-universal.zip` |
 | Windows 10/11 | `…-Windows-x64.zip` or `…-Windows-arm64.zip` |
 | Linux (ARM64) | `…-Linux-Alpine-arm64.tar.gz` |
 | FreeBSD 14.4+ and 15 | `…-FreeBSD-amd64.tar.gz` or `…-FreeBSD-aarch64.tar.gz` |
 | Android 8+, Google TV | `…-Android-GoogleTV.apk` |
-| iPhone and iPad (iOS 17+) | `…-iOS.ipa`, installed with AltStore or Sideloadly |
+| iPhone and iPad (iOS 17+) | `…-iOS-unsigned.ipa`, installed with AltStore or Sideloadly |
 | Anbernic handhelds with KNULLI | `…-KNULLI-aarch64.zip`, see [docs/KNULLI.md](docs/KNULLI.md) |
 
 The release page explains how to install each one. Once installed, **Settings › About › Check for updates** keeps LunaONE up to date.
 
 **Nintendo Switch and Switch 2** versions are available from the [LunaNX repository](https://github.com/kazar-root/LunaNX).
+
+## New in V2.0.1
+
+After creating a sign-in code, open the Amazon link directly and use **Copy code** on Windows, macOS, Linux, FreeBSD, Android and iOS. The same Amazon QR code stays visible for sign-in from another device.
 
 ## New in V2.0
 

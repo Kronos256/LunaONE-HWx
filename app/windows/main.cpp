@@ -211,9 +211,34 @@ class Desktop final : public lunanx::ui::SceneHost
         Redraw();
     }
 
-    void OpenUrl(const std::string& address) override
+    bool OpenUrl(const std::string& address) override
     {
-        ShellExecuteW(window_, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const auto result = ShellExecuteW(window_, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<INT_PTR>(result) > 32;
+    }
+
+    bool CopyText(const std::string& text) override
+    {
+        const auto wide = Wide(text);
+        const auto length = wide.size() + 1;
+        const HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, length * sizeof(wchar_t));
+        if (!data) return false;
+        auto* buffer = static_cast<wchar_t*>(GlobalLock(data));
+        if (!buffer)
+        {
+            GlobalFree(data);
+            return false;
+        }
+        std::copy_n(wide.c_str(), length, buffer);
+        GlobalUnlock(data);
+        bool copied = false;
+        if (OpenClipboard(window_))
+        {
+            copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+            CloseClipboard();
+        }
+        if (!copied) GlobalFree(data);
+        return copied;
     }
 
     void Quit() override { DestroyWindow(window_); }

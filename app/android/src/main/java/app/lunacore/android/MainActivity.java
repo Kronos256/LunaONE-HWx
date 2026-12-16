@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -28,6 +29,7 @@ import android.os.BatteryManager;
 import android.telephony.TelephonyManager;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.PersistableBundle;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.view.Gravity;
@@ -280,7 +282,8 @@ public final class MainActivity extends Activity {
         scene = new SceneView(this, new SceneView.Owner() {
             @Override public void play(String title, String cover) { startPlayer(title, cover); }
             @Override public void installUpdate() { MainActivity.this.installUpdate(); }
-            @Override public void openUrl(String address) { openAddress(address); }
+            @Override public boolean openUrl(String address) { return openAddress(address); }
+            @Override public boolean copyText(String text) { return copyCode(text); }
             @Override public void quit() { finish(); }
             @Override public String status() {
                 String clock = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -301,11 +304,29 @@ public final class MainActivity extends Activity {
         scene.requestFocus();
     }
 
-    private void openAddress(String address) {
+    private boolean openAddress(String address) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
-        } catch (ActivityNotFoundException ignored) {
-            // No browser, as on some TVs.
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE));
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean copyCode(String text) {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null) return false;
+        ClipData clip = ClipData.newPlainText("Amazon", text);
+        if (Build.VERSION.SDK_INT >= 33) {
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        try {
+            clipboard.setPrimaryClip(clip);
+            return true;
+        } catch (SecurityException unavailable) {
+            return false;
         }
     }
 

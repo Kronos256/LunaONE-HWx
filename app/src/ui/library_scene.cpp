@@ -225,15 +225,15 @@ void LibraryScene::Start()
     saved_ = AmazonAuth::Load(registration);
     const auto preferences = LoadPlaybackPreferences();
     simple_ = preferences.simple_library;
-    if (!preferences.market.empty()) market_ = preferences.market;
-    else if (const auto country = host_.DeviceCountry(); !country.empty())
-        for (const auto& market : luna::AmazonMarkets())
-            if (market.country == country)
-            {
-                market_ = market.code;
-                break;
-            }
-    SetUiLanguageForMarket(saved_ ? registration.market_code : preferences.market);
+    auto market_code = preferences.market;
+    if (market_code.empty())
+    {
+        const auto& markets = luna::AmazonMarkets();
+        const auto inferred = std::ranges::find(markets, host_.DeviceCountry(), &luna::AmazonMarket::country);
+        if (inferred != markets.end()) market_code = inferred->code;
+    }
+    if (!market_code.empty()) market_ = market_code;
+    SetUiLanguageForMarket(saved_ ? registration.market_code : market_code);
     if (saved_) Connect();
 }
 
@@ -401,47 +401,19 @@ void LibraryScene::LoginButton(float y, const std::string& title, bool primary, 
     // with a violet ring on focus.
     Rect(box, primary ? kPill : (focused ? 0xff3a2c66 : kShell), 28, focused ? 3 : (primary ? 0 : 1),
          focused ? (primary ? 0xffffffff : kAccent) : kEdge);
-    Label(box, title, 19, primary ? kInk : kText, Font::Bold, Align::Center);
+    const float text_width = Width(title, 19, Font::Bold);
+    const float size = text_width > w - 24 ? 19 * (w - 24) / text_width : 19;
+    Label(box, title, size, primary ? kInk : kText, Font::Bold, Align::Center);
     Clickable(box, [this, index, action](int) {
         login_focus_ = index;
         action();
     });
 }
 
-// The sign-in in the library's frame, as on Google TV: the same header and
-// menu (Connexion selected, Réglages on the right), the section heading, then
-// two panels: the form on the left and, on the right, the steps of the
-// sign-in or the code with its QR. It uses the full width like the library.
+// The sign-in form and instructions give way to the code once Amazon issues it.
 void LibraryScene::DrawLogin()
 {
     offset_x_ = 0;
-    // The form first: its buttons are the first hits, in focus order.
-    // Upright, the form then the steps under it, each across the width.
-    const float kTop = portrait_ ? 190 : 158, form_w = portrait_ ? width_ - 128 : 480, kFormX = 88,
-                kFormWidth = form_w - 48;
-    const float form_height = saved_ ? 24 + 3 * 56 + 2 * 12 + 24 : 22 + 34 + 3 * 56 + 2 * 12 + 24;
-    Rect(At(64, kTop, form_w, form_height), kShell, 20, 1, kEdge);
-    float y = kTop + 24;
-    if (saved_)
-    {
-        LoginButton(y, Tr("Réessayer le chargement"), true, [this] { Connect(); }, kFormX, kFormWidth);
-        LoginButton(y += 68, Tr("Se déconnecter"), false, [this] { ConfirmSignOut(); }, kFormX, kFormWidth);
-    }
-    else
-    {
-        Label(At(kFormX, y - 2, kFormWidth, 26), Tr("Pays du compte"), 16, kSecondary);
-        y += 32;
-        std::string market = market_;
-        for (const auto& entry : luna::AmazonMarkets())
-            if (entry.code == market_) market = entry.native_name;
-        LoginButton(y, market + "   ▾", false, [this] { ShowMarkets(); }, kFormX, kFormWidth);
-        LoginButton(y += 68, Tr("Créer un code"), true, [this] { Connect(); }, kFormX, kFormWidth);
-    }
-    LoginButton(y += 68, Tr("Réglages"), false, [this] { ShowSettings(-1); }, kFormX, kFormWidth);
-    Label(At(64, kTop + form_height + 12, form_w, 28), message_, 16, kSecondary);
-    if (busy_) LoginButton(kTop + form_height + 48, Tr("Annuler"), false, [this] { Cancel(); }, 64, form_w);
-    if (login_focus_ >= login_count_) login_focus_ = login_count_ ? login_count_ - 1 : 0;
-
     // Header: the logo and name alone (the settings are in the form).
     Rect(At(40, 21, 46, 46), kShell, 12);
     Image(At(40, 21, 46, 46), "lunaone:logo", 12);
@@ -458,51 +430,92 @@ void LibraryScene::DrawLogin()
                  36),
               Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15, kSecondary);
 
-    // The right panel: the steps, then the code and its QR.
-    const float left = portrait_ ? 64 : 576, width = width_ - left - 64, inner = left + 28, inner_width = width - 56;
-    const float panel_top = portrait_ ? kTop + form_height + (busy_ ? 120 : 56) : kTop;
-    Rect(At(left, panel_top, width, 420), kShell, 20, 1, kEdge);
-    if (!code_.empty())
-    {
-        Label(At(inner, panel_top + 22, inner_width, 30), Tr("Scanne le QR code et saisis le code Amazon."), 18, kText,
-              Font::Bold);
-        // The QR keeps a white plate: phone cameras read it best that way.
-        const float plate_top = panel_top + 72;
-        Rect(At(inner, plate_top, 212, 212), 0xffffffff, 16);
-        const auto qr = MakeDeviceQr(code_address_);
-        if (qr.size)
-        {
-            const float side = 180, cell = side / qr.size, qr_left = inner + 16, qr_top = plate_top + 16;
-            for (int row = 0; row < qr.size; ++row)
-                for (int column = 0; column < qr.size; ++column)
-                    if (qr.dark[row * qr.size + column])
-                        Rect(At(qr_left + column * cell, qr_top + row * cell, cell + .05f, cell + .05f), 0xff000000);
-        }
-        const float text_left = inner + 212 + 32, text_width = left + width - 28 - text_left;
-        Label(At(text_left, plate_top + 18, text_width, 26), Tr("Ou ouvre cette page :"), 15, kSecondary);
-        Label(At(text_left, plate_top + 46, text_width, 30), code_address_, 19, kAccent);
-        Label(At(text_left, plate_top + 100, text_width, 26), Tr("Puis saisis ce code :"), 15, kSecondary);
-        Label(At(text_left, plate_top + 128, text_width, 72), code_, 50, kText, Font::Mono);
-    }
+    const float top = portrait_ ? 190 : 158;
+    if (!code_.empty()) DrawSignInCode(top);
     else
     {
+        const float form_w = portrait_ ? width_ - 128 : 480, form_x = 88, button_w = form_w - 48;
+        const float form_height = saved_ ? 240 : 272;
+        Rect(At(64, top, form_w, form_height), kShell, 20, 1, kEdge);
+        float y = top + 24;
+        if (saved_)
+        {
+            LoginButton(y, Tr("Réessayer le chargement"), true, [this] { Connect(); }, form_x, button_w);
+            LoginButton(y += 68, Tr("Se déconnecter"), false, [this] { ConfirmSignOut(); }, form_x, button_w);
+        }
+        else
+        {
+            Label(At(form_x, y - 2, button_w, 26), Tr("Pays du compte"), 16, kSecondary);
+            y += 32;
+            const auto& market = luna::FindAmazonMarket(market_);
+            LoginButton(y, market.native_name + "   ▾", false, [this] { ShowMarkets(); }, form_x, button_w);
+            LoginButton(y += 68, Tr("Créer un code"), true, [this] { Connect(); }, form_x, button_w);
+        }
+        LoginButton(y += 68, Tr("Réglages"), false, [this] { ShowSettings(-1); }, form_x, button_w);
+        Label(At(64, top + form_height + 12, form_w, 28), message_, 16, kSecondary);
+        if (busy_) LoginButton(top + form_height + 48, Tr("Annuler"), false, [this] { Cancel(); }, 64, form_w);
+
+        const float left = portrait_ ? 64 : 576, width = width_ - left - 64, inner = left + 28, inner_width = width - 56;
+        const float panel_top = portrait_ ? top + form_height + (busy_ ? 120 : 56) : top;
+        Rect(At(left, panel_top, width, 420), kShell, 20, 1, kEdge);
         Label(At(inner, panel_top + 22, inner_width, 32), Tr("Comment se connecter"), 22, kText, Font::Bold);
         const char* steps[] = {"Choisis le pays de ton compte Amazon, puis crée un code.",
                                "Scanne le QR code avec ton téléphone ou ouvre la page Amazon.",
                                "Saisis le code et confirme : ta bibliothèque Luna s’ouvre ici."};
         for (int i = 0; i < 3; ++i)
         {
-            const float top = panel_top + 80 + i * 92;
-            Rect(At(inner, top, 44, 44), kRank, 22);
-            Label(At(inner, top, 44, 44), std::to_string(i + 1), 20, kText, Font::Bold, Align::Center);
-            Label(At(inner + 64, top - 4, inner_width - 64, 60), Tr(steps[i]), 17, kSecondary, Font::Regular,
+            const float step_top = panel_top + 80 + i * 92;
+            Rect(At(inner, step_top, 44, 44), kRank, 22);
+            Label(At(inner, step_top, 44, 44), std::to_string(i + 1), 20, kText, Font::Bold, Align::Center);
+            Label(At(inner + 64, step_top - 4, inner_width - 64, 60), Tr(steps[i]), 17, kSecondary, Font::Regular,
                   Align::Left, true, false);
         }
+        Label(At(inner, panel_top + 374, inner_width, 28), Tr("Aucun mot de passe n’est saisi dans LunaONE."), 15,
+              kAccent);
     }
-    Label(At(inner, panel_top + 420 - 46, inner_width, 28), Tr("Aucun mot de passe n’est saisi dans LunaONE."), 15, kAccent);
-
+    if (login_focus_ >= login_count_) login_focus_ = login_count_ ? login_count_ - 1 : 0;
     Label(At(64, height_ - 38, std::max(200.f, width_ - 260), 30), Hints(), 13, kSecondary);
     Label(At(width_ - 165, height_ - 38, 130, 30), VersionLabel(), 13, kText, Font::Regular, Align::Right);
+}
+
+void LibraryScene::DrawSignInCode(float top)
+{
+    const float width = std::min(width_ - 128, 760.f), left = (width_ - width) / 2;
+    const float inner = left + 28, inner_width = width - 56, qr_top = top + 68;
+    Rect(At(left, top, width, 432), kShell, 20, 1, kEdge);
+    Label(At(inner, top + 14, inner_width, 48), Tr("Scanne le QR code et saisis le code Amazon."), 18, kText,
+          Font::Bold, Align::Left, true);
+
+    constexpr float side = 216;
+    const auto qr = MakeDeviceQr(code_address_);
+    if (qr.size)
+    {
+        Rect(At(inner, qr_top, side, side), 0xffffffff);
+        const float cell = side / qr.size;
+        for (int row = 0; row < qr.size; ++row)
+            for (int column = 0; column < qr.size; ++column)
+                if (qr.dark[row * qr.size + column])
+                    Rect(At(inner + column * cell, qr_top + row * cell, cell + .05f, cell + .05f), 0xff000000);
+    }
+    const float text_left = inner + 240, text_width = inner_width - 240;
+    const bool actions = host_.SignInActions();
+    Label(At(text_left, qr_top, text_width, 30), Tr("Ou ouvre cette page :"), 15, kSecondary);
+    if (actions)
+        LoginButton(qr_top + 34, code_address_, false, [this] {
+            if (code_.empty() || cancelled_) return;
+            message_ = Tr(host_.OpenUrl(code_address_) ? "Confirme ce code sur Amazon, puis reviens dans LunaONE."
+                                                       : "Scanne le QR code pour ouvrir Amazon sur ton téléphone.");
+        }, text_left, text_width);
+    else
+        Label(At(text_left, qr_top + 34, text_width, 56), code_address_, 17, kAccent, Font::Regular, Align::Center, true);
+    Label(At(text_left, qr_top + 94, text_width, 58), code_, 42, kText, Font::Mono, Align::Center);
+    if (actions)
+        LoginButton(qr_top + 158, Tr("Copier le code"), true, [this] {
+            if (code_.empty() || cancelled_) return;
+            message_ = Tr(host_.CopyText(code_) ? "Code copié." : "Impossible de copier le code.");
+        }, text_left, text_width);
+    Label(At(inner, top + 292, inner_width, 52), message_, 16, kSecondary, Font::Regular, Align::Center, true);
+    LoginButton(top + 352, Tr("Annuler"), false, [this] { Cancel(); }, left + (width - 220) / 2, 220);
 }
 
 // The Google TV's space, over the plain colour for a platform that draws
@@ -1419,6 +1432,7 @@ bool LibraryScene::Escape()
         if (settings_editing_ >= 0) SettingsMove(Move::Back);
         else CloseSettings();
     }
+    else if (!client_ && busy_) Cancel();
     else return false;
     host_.Redraw();
     return true;
@@ -2278,9 +2292,10 @@ void LibraryScene::Connect()
             {
                 registration = AmazonAuth::SignInWithCode(market, [this, alive](const auto& code) {
                     host_.Post([this, alive, user_code = code.user_code, address = code.verification_url] {
-                        if (!alive->load()) return;
+                        if (!alive->load() || cancelled_) return;
                         code_ = user_code;
                         code_address_ = address;
+                        login_focus_ = 0;
                         message_ = Tr("Confirme ce code sur Amazon, puis reviens dans LunaONE.");
                         host_.Redraw();
                     });
@@ -2311,6 +2326,7 @@ void LibraryScene::Connect()
                 busy_ = loading_ = false;
                 saved_ = true;
                 code_.clear();
+                code_address_.clear();
                 client_ = std::move(client);
                 shelves_ = std::move(shelves);
                 catalog_ = std::move(games);
@@ -2328,6 +2344,8 @@ void LibraryScene::Connect()
                 if (!alive->load()) return;
                 busy_ = loading_ = false;
                 code_.clear();
+                code_address_.clear();
+                login_focus_ = 0;
                 message_ = message;
                 host_.Redraw();
             });
