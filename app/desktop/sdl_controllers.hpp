@@ -12,6 +12,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -157,6 +158,70 @@ inline lunanx::input::GamepadState ReadControllerState(SDL_GameController* contr
     return state;
 }
 
+// Keep SDL instance IDs in fixed player slots until the device disconnects.
+// This object borrows the caller's initialized SDL controller subsystem.
+class SdlGamepadSlots
+{
+  public:
+    ~SdlGamepadSlots() { Close(); }
+    void Close()
+    {
+        for (auto& pad : pads_)
+            if (pad) SDL_GameControllerClose(std::exchange(pad, nullptr));
+    }
+
+    lunanx::input::GamepadSlots Read()
+    {
+        SDL_GameControllerUpdate();
+        for (auto& pad : pads_)
+            if (pad && !SDL_GameControllerGetAttached(pad))
+                SDL_GameControllerClose(std::exchange(pad, nullptr));
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_scan_)
+        {
+            next_scan_ = now + std::chrono::milliseconds(500);
+            for (int index = 0; index < SDL_NumJoysticks(); ++index)
+            {
+                auto free = std::find(pads_.begin(), pads_.end(), nullptr);
+                if (free == pads_.end()) break;
+                const auto id = SDL_JoystickGetDeviceInstanceID(index);
+                if (id < 0 || std::any_of(pads_.begin(), pads_.end(), [id](auto* pad) {
+                    return pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id;
+                })) continue;
+                if (!SDL_IsGameController(index))
+                {
+                    const auto mapping = GenericMapping(index);
+                    if (mapping.empty() || SDL_GameControllerAddMapping(mapping.c_str()) < 0) continue;
+                }
+                *free = SDL_GameControllerOpen(index);
+                if (*free) families_[free - pads_.begin()] = ControllerFamilyOf(*free);
+            }
+        }
+        lunanx::input::GamepadSlots states;
+        for (std::size_t slot = 0; slot < pads_.size(); ++slot)
+            if (pads_[slot]) states[slot] = ReadControllerState(pads_[slot]);
+        return states;
+    }
+
+    lunanx::input::ControllerFamily Family() const
+    {
+        for (std::size_t slot = 0; slot < pads_.size(); ++slot)
+            if (pads_[slot]) return families_[slot];
+        return lunanx::input::ControllerFamily::Xbox;
+    }
+    SDL_GameController* Primary() const { return pads_[0]; }
+    SDL_GameController* First() const
+    {
+        for (auto* pad : pads_) if (pad) return pad;
+        return nullptr;
+    }
+
+  private:
+    std::array<SDL_GameController*, lunanx::input::kMaxGamepads> pads_ {};
+    std::array<lunanx::input::ControllerFamily, lunanx::input::kMaxGamepads> families_ {};
+    std::chrono::steady_clock::time_point next_scan_ {};
+};
+
 // SDL's game controller subsystem and the pad in use. Create, read and destroy
 // it on one thread: SDL's Windows drivers tie their devices to the thread that
 // opened the subsystem.
@@ -181,37 +246,36 @@ class SdlControllers
 
     ~SdlControllers()
     {
-        if (controller_) SDL_GameControllerClose(controller_);
+        slots_.Close();
         if (ready_) SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
     }
 
     SdlControllers(const SdlControllers&) = delete;
     SdlControllers& operator=(const SdlControllers&) = delete;
 
-    // Updates the pads and reads the one in use, or the first connected.
+    // Menus follow the first connected controller. In game, ReadAll keeps
+    // each player's reports separate.
     bool Read(lunanx::input::GamepadState& state)
     {
-        if (!ready_) return false;
-        SDL_GameControllerUpdate();
-        if (controller_ && !SDL_GameControllerGetAttached(controller_))
-        {
-            SDL_GameControllerClose(controller_);
-            controller_ = nullptr;
-        }
-        if (!controller_)
-            if (const int index = FindGamepad(); index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
-                family_ = ControllerFamilyOf(controller_);
-        if (!controller_) return false;
-        state = ReadControllerState(controller_);
-        return true;
+        const auto pads = ReadAll();
+        for (const auto& pad : pads)
+            if (pad) { state = *pad; return true; }
+        return false;
     }
 
-    // The labels printed on the pad read last.
+    lunanx::input::GamepadSlots ReadAll()
+    {
+        if (!ready_) return {};
+        const auto pads = slots_.Read();
+        if (slots_.First()) family_ = slots_.Family();
+        return pads;
+    }
+
     lunanx::input::ControllerFamily Family() const { return family_; }
 
   private:
     bool ready_ = false;
-    SDL_GameController* controller_ = nullptr;
+    SdlGamepadSlots slots_;
     lunanx::input::ControllerFamily family_ = lunanx::input::ControllerFamily::Xbox;
 };
 } // namespace lunaone::desktop

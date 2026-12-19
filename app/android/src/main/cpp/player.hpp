@@ -16,6 +16,7 @@
 namespace lunaone::android
 {
 void UpdateGamepad(lunanx::input::GamepadState state);
+void UpdateExtraGamepad(std::size_t slot, std::optional<lunanx::input::GamepadState> state);
 // A keyboard key for the game being played (KeyboardEvent.key), and where
 // it sits: 0 anywhere, 1 left, 2 right, 3 keypad (KeyboardEvent.location).
 void QueueKey(std::string key, int location, bool down);

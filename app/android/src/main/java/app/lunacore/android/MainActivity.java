@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
     private static native String[] nativeCatalog(Job job, int section, boolean explore);
     private static native void nativeSignOut();
     private static native void nativePlay(int index, Surface surface, Job job, boolean canChooseDecoder);
-    private static native void nativeInput(int buttons, int left, int right, int lx, int ly, int rx, int ry);
+    private static native void nativeInput(int slot, boolean connected, int buttons, int left, int right, int lx, int ly, int rx, int ry);
     private static native void nativeKey(String key, int location, boolean down);
     private static native void nativeMouse(int kind, int a, int b, float xPercent, float yPercent);
     private static native boolean nativeMouseCaptured();
@@ -254,13 +254,24 @@ public final class MainActivity extends Activity {
     // « Annuler le lancement du jeu » and its Oui / Non confirmation.
     private Button launchCancel;
     private FrameLayout launchConfirm;
+    private Button launchNo, launchYes;
+    private boolean firstFrameReady;
     private final View[] loadingSteps = new View[3];
     private android.animation.ValueAnimator loadingPulse;
     private int loadingStage;
-    private boolean leftTriggerKey, rightTriggerKey;
+    private static final class ControllerState {
+        final int id, slot;
+        int buttons, hatButtons, left, right, lx, ly, rx, ry;
+        boolean leftTriggerKey, rightTriggerKey;
+        ControllerState(int id, int slot) { this.id = id; this.slot = slot; }
+        void send() {
+            nativeInput(slot, true, buttons | hatButtons, leftTriggerKey ? 255 : left,
+                rightTriggerKey ? 255 : right, lx, ly, rx, ry);
+        }
+    }
+    private final ControllerState[] gamepads = new ControllerState[4];
     private int controllerVendor;
     private boolean tv;
-    private int gamepadId = -1, buttons, hatButtons, left, right, lx, ly, rx, ry;
     private TextView status, hud;
     // The library screen shared with the iPhone, the Mac, Windows, Linux and KNULLI.
     private SceneView scene;
@@ -494,9 +505,8 @@ public final class MainActivity extends Activity {
         if (screen != Screen.PLAYER || loadingScreen == null || status == null) return;
         if (value.isEmpty()) {
             stopLoadingPulse();
-            loadingScreen.setVisibility(View.GONE);
-            launchConfirm = null;
-            if (touchPad != null) touchPad.setVisibility(View.VISIBLE);
+            firstFrameReady = true;
+            if (launchConfirm == null) revealGame();
             return;
         }
         if (loadingScreen.getVisibility() == View.GONE) return;
@@ -510,6 +520,13 @@ public final class MainActivity extends Activity {
             String[] states = {"Préparation du flux…", "Connexion au serveur Luna…", "Synchronisation de l’image…"};
             status.setText(t(states[loadingStage - 1]));
         }
+    }
+
+    private void revealGame() {
+        loadingScreen.setVisibility(View.GONE);
+        if (touchPad != null) touchPad.setVisibility(View.VISIBLE);
+        if (gameKeyboard != null) gameKeyboard.setVisibility(View.VISIBLE);
+        if (playerView != null) playerView.requestFocus();
     }
 
     private void startLoadingPulse() {
@@ -574,6 +591,8 @@ public final class MainActivity extends Activity {
         // confirmation. Not selected at first: an arrow selects it.
         launchCancel = launchButton(t("Annuler le lancement du jeu"), this::showLaunchConfirm);
         launchConfirm = null;
+        firstFrameReady = false;
+        launchDirection = 0;
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM | Gravity.END);
         position.setMarginEnd(dp(tv ? 44 : 16));
         position.bottomMargin = dp(tv ? 32 : 16);
@@ -604,7 +623,8 @@ public final class MainActivity extends Activity {
     // « Annuler le lancement du jeu — Êtes-vous sûr ? » Non (selected) / Oui
     // over the loading screen.
     private void showLaunchConfirm() {
-        if (loadingScreen == null || launchConfirm != null || active == null || active.cancelled) return;
+        if (loadingScreen == null || loadingScreen.getVisibility() != View.VISIBLE ||
+            launchConfirm != null || active == null || active.cancelled) return;
         FrameLayout shade = new FrameLayout(this);
         shade.setBackgroundColor(0xa6000000);
         shade.setClickable(true);
@@ -624,8 +644,8 @@ public final class MainActivity extends Activity {
         panel.addView(question, below);
         LinearLayout choices = new LinearLayout(this);
         choices.setGravity(Gravity.CENTER);
-        Button no = launchButton(t("Non"), this::hideLaunchConfirm);
-        Button yes = launchButton(t("Oui"), this::stopPlayer);
+        Button no = launchNo = launchButton(t("Non"), this::hideLaunchConfirm);
+        Button yes = launchYes = launchButton(t("Oui"), this::stopPlayer);
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(dp(150), dp(48));
         left.setMarginEnd(dp(18));
         choices.addView(no, left);
@@ -636,17 +656,20 @@ public final class MainActivity extends Activity {
         shade.addView(panel, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         loadingScreen.addView(shade, new FrameLayout.LayoutParams(-1, -1));
         launchConfirm = shade;
-        if (launchCancel != null) launchCancel.setFocusable(false);
-        no.requestFocus();
+        if (launchCancel != null) launchCancel.setEnabled(false);
+        no.requestFocusFromTouch();
     }
 
     private void hideLaunchConfirm() {
         if (launchConfirm == null) return;
         if (launchConfirm.getParent() instanceof ViewGroup parent) parent.removeView(launchConfirm);
         launchConfirm = null;
-        if (launchCancel != null) {
-            launchCancel.setFocusable(true);
-            launchCancel.requestFocus();
+        launchNo = launchYes = null;
+        if (active == null || active.cancelled) return;
+        if (firstFrameReady) revealGame();
+        else if (launchCancel != null) {
+            launchCancel.setEnabled(true);
+            launchCancel.requestFocusFromTouch();
         }
     }
 
@@ -668,8 +691,9 @@ public final class MainActivity extends Activity {
         // otherwise adds several frames between a button press and the screen.
         if (Build.VERSION.SDK_INT >= 30) getWindow().setPreferMinimalPostProcessing(true);
         holdWifi(true);
-        gamepadId = -1;
+        resetGamepads();
         getSystemService(android.hardware.input.InputManager.class).registerInputDeviceListener(controllers, null);
+        for (int id : InputDevice.getDeviceIds()) controllerFor(InputDevice.getDevice(id));
         FrameLayout player = new FrameLayout(this);
         player.setBackgroundColor(Color.BLACK);
         SurfaceView picture = new SurfaceView(this);
@@ -715,6 +739,7 @@ public final class MainActivity extends Activity {
         }
         // The on-screen keyboard (View + Menu) over everything else.
         gameKeyboard = new GameKeyboardView(this, () -> controllerVendor);
+        gameKeyboard.setVisibility(View.GONE);
         player.addView(gameKeyboard, new FrameLayout.LayoutParams(-1, -1));
         picture.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
@@ -786,7 +811,13 @@ public final class MainActivity extends Activity {
         Job job = active;
         if (job == null || job.screen != Screen.PLAYER || job.cancelled) return;
         job.cancelled = true;
-        setStatus("Fermeture de la partie…");
+        hideLaunchConfirm();
+        stopLoadingPulse();
+        if (loadingScreen != null) loadingScreen.setVisibility(View.VISIBLE);
+        if (launchCancel != null) launchCancel.setEnabled(false);
+        if (touchPad != null) touchPad.setVisibility(View.GONE);
+        if (gameKeyboard != null) gameKeyboard.setVisibility(View.GONE);
+        if (status != null) status.setText(t("Fermeture de la partie…"));
         if (!surfaceStarted) finishPlayer(job, "");
     }
 
@@ -797,14 +828,12 @@ public final class MainActivity extends Activity {
         loadingScreen = null;
         launchCancel = null;
         launchConfirm = null;
-        gamepadId = -1;
-        leftTriggerKey = rightTriggerKey = false;
-        buttons = hatButtons = left = right = lx = ly = rx = ry = 0;
+        launchNo = launchYes = null;
+        resetGamepads();
         if (touchPad != null) {
             TouchGamepadView.nativeReset();
             touchPad = null;
         }
-        nativeInput(0, 0, 0, 0, 0, 0, 0);
         if (playerView != null) {
             playerView.removeCallbacks(pointerCheck);
             if (playerView.hasPointerCapture()) playerView.releasePointerCapture();
@@ -822,7 +851,7 @@ public final class MainActivity extends Activity {
         hud = null;
         status = null;
         showScene();
-        SceneView.nativeEnded(error);
+        SceneView.nativeEnded(job.cancelled ? "" : error);
     }
 
     // On the launch screen, the button marked A confirms and B goes back,
@@ -918,6 +947,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (screen == Screen.PLAYER && active != null && active.cancelled) return true;
         event = standardPadKey(event);
         // While the game loads: an arrow selects « Annuler le lancement du
         // jeu », OK or A presses the selected button. B or Back asks
@@ -930,7 +960,8 @@ public final class MainActivity extends Activity {
             if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_BUTTON_A ||
                 key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
                 if (focused == null) {
-                    if (up && launchCancel != null) launchCancel.requestFocus();
+                    if (up && launchConfirm != null) launchNo.requestFocusFromTouch();
+                    else if (up && launchCancel != null) launchCancel.requestFocusFromTouch();
                 } else if (down) {
                     focused.setPressed(true);
                 } else if (up) {
@@ -978,19 +1009,21 @@ public final class MainActivity extends Activity {
             (event.getSource() & (InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_DPAD)) != 0)) {
             int key = event.getKeyCode();
             if (key == KeyEvent.KEYCODE_BUTTON_L2 || key == KeyEvent.KEYCODE_BUTTON_R2) {
-                if (!acceptController(event.getDevice(), event.getAction() == KeyEvent.ACTION_DOWN)) return true;
+                ControllerState pad = controllerFor(event.getDevice());
+                if (pad == null) return true;
                 boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-                if (key == KeyEvent.KEYCODE_BUTTON_L2) leftTriggerKey = down;
-                else rightTriggerKey = down;
-                sendInput();
+                if (key == KeyEvent.KEYCODE_BUTTON_L2) pad.leftTriggerKey = down;
+                else pad.rightTriggerKey = down;
+                pad.send();
                 return true;
             }
             int mapped = buttonMask(key);
             if (mapped != 0) {
-                if (!acceptController(event.getDevice(), event.getAction() == KeyEvent.ACTION_DOWN)) return true;
-                if (event.getAction() == KeyEvent.ACTION_DOWN) buttons |= mapped;
-                else if (event.getAction() == KeyEvent.ACTION_UP) buttons &= ~mapped;
-                sendInput();
+                ControllerState pad = controllerFor(event.getDevice());
+                if (pad == null) return true;
+                if (event.getAction() == KeyEvent.ACTION_DOWN) pad.buttons |= mapped;
+                else if (event.getAction() == KeyEvent.ACTION_UP) pad.buttons &= ~mapped;
+                pad.send();
                 return true;
             }
         }
@@ -1003,11 +1036,11 @@ public final class MainActivity extends Activity {
     private void launchArrow(int key) {
         View focused = getCurrentFocus() instanceof Button button && button.isFocusable() ? button : null;
         if (focused == null) {
-            if (launchCancel != null && launchConfirm == null) launchCancel.requestFocus();
-            else if (launchConfirm != null) launchConfirm.requestFocus();
-        } else if (launchConfirm != null && (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            View next = focused.focusSearch(key == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
-            if (next instanceof Button) next.requestFocus();
+            if (launchCancel != null && launchConfirm == null) launchCancel.requestFocusFromTouch();
+            else if (launchConfirm != null) launchNo.requestFocusFromTouch();
+        } else if (launchConfirm != null) {
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT) launchNo.requestFocusFromTouch();
+            else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) launchYes.requestFocusFromTouch();
         }
     }
 
@@ -1201,6 +1234,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (screen == Screen.PLAYER && active != null && active.cancelled) return true;
         // A mouse's movements, buttons and wheel over the game.
         if (gameMouse(event)) return true;
         if (screen == Screen.PLAYER && loadingScreen != null && loadingScreen.getVisibility() == View.VISIBLE &&
@@ -1236,20 +1270,18 @@ public final class MainActivity extends Activity {
         }
         if (screen == Screen.PLAYER && event.getActionMasked() == MotionEvent.ACTION_MOVE &&
             (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-            // Sticks and triggers of another device, such as a remote declaring
-            // a joystick, never take over the controller in use.
-            if (!acceptController(event.getDevice(), false)) return true;
-            lx = axis(event, MotionEvent.AXIS_X);
-            ly = -axis(event, MotionEvent.AXIS_Y);
-            rx = axis(event, MotionEvent.AXIS_Z);
-            ry = -axis(event, MotionEvent.AXIS_RZ);
-            left = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
-            right = trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
-            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
-            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-            hatButtons = (hatY < -0.5f ? 1 : 0) | (hatY > 0.5f ? 2 : 0) |
+            ControllerState pad = controllerFor(event.getDevice());
+            if (pad == null) return true;
+            pad.lx = axis(event, MotionEvent.AXIS_X);
+            pad.ly = -axis(event, MotionEvent.AXIS_Y);
+            pad.rx = axis(event, MotionEvent.AXIS_Z);
+            pad.ry = -axis(event, MotionEvent.AXIS_RZ);
+            pad.left = trigger(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
+            pad.right = trigger(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X), hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            pad.hatButtons = (hatY < -0.5f ? 1 : 0) | (hatY > 0.5f ? 2 : 0) |
                          (hatX < -0.5f ? 4 : 0) | (hatX > 0.5f ? 8 : 0);
-            sendInput();
+            pad.send();
             return true;
         }
         return super.dispatchGenericMotionEvent(event);
@@ -1265,45 +1297,50 @@ public final class MainActivity extends Activity {
             device.getMotionRange(MotionEvent.AXIS_X) != null && device.getMotionRange(MotionEvent.AXIS_Y) != null;
     }
 
-    // The controller in use stays selected while it is connected. Another
-    // controller takes over only when one of its buttons is pressed; other
-    // devices are ignored. Each change goes to the runtime journal.
-    private boolean acceptController(InputDevice device, boolean press) {
-        int id = device == null ? -1 : device.getId();
-        if (id == gamepadId && id != -1) return true;
-        boolean current = gamepadId != -1 && InputDevice.getDevice(gamepadId) != null;
-        if (!isController(device) || (current && !press)) return false;
-        gamepadId = id;
-        leftTriggerKey = rightTriggerKey = false;
-        buttons = hatButtons = left = right = lx = ly = rx = ry = 0;
-        controllerVendor = device.getVendorId();
-        // A controller in hand takes over from the on-screen one.
-        if (touchPad != null) touchPad.setControlsVisible(false);
-        nativeLog("controller_selected", "name=" + device.getName() + " vendor=" +
-            Integer.toHexString(device.getVendorId()) + " product=" + Integer.toHexString(device.getProductId()) +
-            " id=" + id);
-        return true;
+    // Keep a connected controller's player slot for the entire game, even
+    // when another device connects, moves, or disconnects.
+    private ControllerState controllerFor(InputDevice device) {
+        if (!isController(device)) return null;
+        for (ControllerState pad : gamepads)
+            if (pad != null && pad.id == device.getId()) return pad;
+        for (int slot = 0; slot < gamepads.length; ++slot) {
+            if (gamepads[slot] != null) continue;
+            ControllerState pad = new ControllerState(device.getId(), slot);
+            gamepads[slot] = pad;
+            if (slot == 0) controllerVendor = device.getVendorId();
+            if (touchPad != null) touchPad.setControlsVisible(false);
+            nativeLog("controller_selected", "name=" + device.getName() + " id=" + pad.id + " slot=" + slot);
+            pad.send();
+            return pad;
+        }
+        return null;
+    }
+
+    private void resetGamepads() {
+        for (int slot = 0; slot < gamepads.length; ++slot) {
+            gamepads[slot] = null;
+            nativeInput(slot, false, 0, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     private final android.hardware.input.InputManager.InputDeviceListener controllers =
         new android.hardware.input.InputManager.InputDeviceListener() {
             @Override public void onInputDeviceAdded(int id) {
-                InputDevice device = InputDevice.getDevice(id);
-                if (device != null && isController(device)) nativeLog("controller_added", "name=" + device.getName() + " id=" + id);
+                if (active != null && !active.cancelled) controllerFor(InputDevice.getDevice(id));
             }
             @Override public void onInputDeviceRemoved(int id) {
-                // With no controller left, the on-screen one comes back, unless it was hidden on purpose.
+                for (int slot = 0; slot < gamepads.length; ++slot) {
+                    if (gamepads[slot] == null || gamepads[slot].id != id) continue;
+                    nativeLog("controller_removed", "id=" + id + " slot=" + slot);
+                    gamepads[slot] = null;
+                    nativeInput(slot, false, 0, 0, 0, 0, 0, 0, 0);
+                    break;
+                }
                 if (touchPad != null && !controllerConnected()) touchPad.setControlsVisible(touchWanted);
-                if (id != gamepadId) return;
-                // Release everything the controller held when it goes away.
-                nativeLog("controller_removed", "id=" + id);
-                gamepadId = -1;
-                leftTriggerKey = rightTriggerKey = false;
-                buttons = hatButtons = left = right = lx = ly = rx = ry = 0;
-                sendInput();
             }
             @Override public void onInputDeviceChanged(int id) {
-                if (id == gamepadId) nativeLog("controller_changed", "id=" + id);
+                if (!isController(InputDevice.getDevice(id))) onInputDeviceRemoved(id);
+                else onInputDeviceAdded(id);
             }
         };
 
@@ -1315,10 +1352,6 @@ public final class MainActivity extends Activity {
         for (int id : InputDevice.getDeviceIds())
             if (isController(InputDevice.getDevice(id))) return true;
         return false;
-    }
-
-    private void sendInput() {
-        nativeInput(buttons | hatButtons, leftTriggerKey ? 255 : left, rightTriggerKey ? 255 : right, lx, ly, rx, ry);
     }
 
     private static int axis(MotionEvent event, int axis) {

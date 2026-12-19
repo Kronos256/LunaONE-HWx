@@ -61,6 +61,7 @@ class LunaStreamSession
     void Start();
     void Stop(bool end_remote_session = false);
     void SetGamepad(const input::GamepadState& state);
+    void SetExtraGamepad(std::size_t slot, std::optional<input::GamepadState> state);
     // Keyboard and mouse, from the interface thread; dropped until the game's
     // input channel is open. A key is named as a browser's KeyboardEvent.key
     // ("a", "A", "Enter", "ArrowUp", "Shift"…). Returns true when the key
@@ -147,6 +148,7 @@ class LunaStreamSession
     std::string pending_job_id_;
     std::string session_id_;
     input::GamepadState gamepad_;
+    input::GamepadSlots extra_gamepads_;
     int face_samples_ = 0;
     // Keyboard and mouse messages waiting for the network thread, under mutex_.
     struct KeyboardMouseMessage

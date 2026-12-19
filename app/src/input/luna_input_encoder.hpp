@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -50,6 +51,9 @@ struct GamepadState
     }
     bool operator!=(const GamepadState& other) const { return !(*this == other); }
 };
+
+constexpr std::size_t kMaxGamepads = 4;
+using GamepadSlots = std::array<std::optional<GamepadState>, kMaxGamepads>;
 
 // Controller settings. Luna expects the Xbox layout (A at the bottom, B on the
 // right, X on the left, Y at the top); the swaps suit controllers labelled
@@ -133,7 +137,7 @@ constexpr std::uint16_t MenuPressed(std::uint16_t buttons, ControllerOptions men
 }
 
 // Messages du data channel « inputChannel » (protobuf, relevé sur le client web) :
-//   champ 104 = état manette { 2: séquence, 3: boutons XInput, 4/5: gâchettes,
+//   champ 104 = état manette { 1: identifiant, 2: séquence, 3: boutons XInput, 4/5: gâchettes,
 //                              6/7: stick gauche X/Y, 8/9: stick droit X/Y,
 //                              12: { 1: horodatage ms, 3: 4, 8: horodatage ms } }
 //   Les axes vont de 0 à 65534 (32767 au repos), Y croissant vers le haut comme XInput.
@@ -166,7 +170,8 @@ constexpr int kWheelNotch = 120;
 class LunaInputEncoder
 {
   public:
-    std::vector<std::uint8_t> EncodeGamepad(const GamepadState& state);
+    std::vector<std::uint8_t> EncodeGamepad(const GamepadState& state, std::size_t slot = 0);
+    static std::vector<std::uint8_t> EncodeGamepadConnection(std::size_t slot, bool connected);
     static std::vector<std::uint8_t> EncodeInputReady();
     static std::vector<std::uint8_t> EncodeKey(const std::string& key, KeyLocation location, bool down);
     static std::vector<std::uint8_t> EncodeMouseButton(int button, bool down);
@@ -185,7 +190,7 @@ class LunaInputEncoder
     static const std::vector<std::string>& RequestedChannels();
 
   private:
-    std::uint32_t sequence_ = 0;
+    std::array<std::uint32_t, kMaxGamepads> sequences_ {};
 };
 
 // The server's pointer mode (inputChannel ServerMessage field 35): in relative

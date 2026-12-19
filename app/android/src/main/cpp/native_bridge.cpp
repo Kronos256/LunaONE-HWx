@@ -738,9 +738,12 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeR
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeInput(
-    JNIEnv*, jclass, jint buttons, jint left, jint right, jint lx, jint ly, jint rx, jint ry)
+    JNIEnv*, jclass, jint slot, jboolean connected, jint buttons, jint left, jint right, jint lx, jint ly, jint rx, jint ry)
 {
-    SetPhysicalGamepad({static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
+    const lunanx::input::GamepadState state {static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
                   static_cast<std::int16_t>(lx), static_cast<std::int16_t>(ly),
-                  static_cast<std::int16_t>(rx), static_cast<std::int16_t>(ry)});
+                  static_cast<std::int16_t>(rx), static_cast<std::int16_t>(ry)};
+    if (slot == 0) SetPhysicalGamepad(connected ? state : lunanx::input::GamepadState {});
+    else if (slot > 0) lunaone::android::UpdateExtraGamepad(static_cast<std::size_t>(slot),
+        connected ? std::optional(state) : std::nullopt);
 }

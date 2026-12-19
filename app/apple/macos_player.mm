@@ -417,7 +417,9 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         auto* active_session = &session;
         // Declared after the session so that it stops delivering before the session goes away.
         GamepadFeed gamepads([active_session, overlay, exitRequested, launching, window, cancelAction,
-                              previous = std::uint32_t {0}](const lunanx::input::GamepadState& pad) mutable {
+                              previous = std::uint32_t {0}](std::size_t slot, std::optional<lunanx::input::GamepadState> state) mutable {
+            if (slot != 0) { active_session->SetExtraGamepad(slot, state); return; }
+            const auto pad = state.value_or(lunanx::input::GamepadState {});
             const std::uint32_t pressed = pad.buttons & ~previous;
             previous = pad.buttons;
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non.
@@ -466,14 +468,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                                 (i == pulse ? NSColor.whiteColor : [NSColor colorWithWhite:1 alpha:.25]).CGColor;
                     }
                 }
-                GCController* controller = ActiveGamepad();
+                GCController* controller = gamepad_feed->Follow(ActiveGamepad());
                 if (controller != previous_controller)
                 {
                     previous_controller = controller;
                     if (controller)
                         std::cerr << "macOS gamepad: " << (controller.productCategory.UTF8String ?: "extended gamepad") << '\n';
                 }
-                metrics.physical_controller = metrics.physical_controller || controller != nil;
+                metrics.physical_controller = metrics.physical_controller || gamepad_feed->Connected();
                 if (controller) active_session->SetControllerFamily(ControllerFamilyOf(controller));
                 if (const auto revision = active_session->KeyboardRevision(); revision != keyboardRevision)
                 {
@@ -481,7 +483,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                     [keyboardView showKeyboard:active_session->Keyboard()];
                 }
                 // A controller takes priority over the keyboard and the mouse.
-                active_session->SetControllerConnected(controller != nil);
+                active_session->SetControllerConnected(gamepad_feed->Connected());
                 // Keys still held when the window loses focus would stay held in the game.
                 const bool focused = window.isKeyWindow && NSApp.isActive;
                 if (!focused && pointer->focused)
@@ -504,7 +506,6 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                     pointer->Show(controller ? InvisibleCursor() : pointer->game ?: NSCursor.arrowCursor,
                                   focused && NSPointInRect(mouse, window.contentView.bounds));
                 }
-                gamepad_feed->Follow(controller);
                 // A hosted layer does not follow the screen's scale: keep the
                 // picture at the display's pixel density after a screen change.
                 if (renderer && renderer->Layer().contentsScale != window.backingScaleFactor)

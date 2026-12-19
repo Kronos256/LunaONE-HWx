@@ -3,6 +3,7 @@
 #include "playback_support.hpp"
 #include "ui/image_url_policy.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #if TARGET_OS_IOS
@@ -131,6 +132,7 @@ struct GamepadFeed::Delivery
 {
     GamepadFeed::Sink sink;
     std::atomic<bool> open {true};
+    std::array<std::atomic<unsigned>, lunanx::input::kMaxGamepads> generations {};
 };
 
 GamepadFeed::GamepadFeed(Sink sink) : delivery_(std::make_shared<Delivery>())
@@ -143,53 +145,71 @@ GamepadFeed::GamepadFeed(Sink sink) : delivery_(std::make_shared<Delivery>())
 
 GamepadFeed::~GamepadFeed()
 {
-    Detach();
     delivery_->open.store(false);
+    for (std::size_t slot = 0; slot < controllers_.size(); ++slot) Detach(slot);
     // Let a handler already running finish before the sink's owner goes away.
     dispatch_sync(queue_, ^{});
 }
 
-void GamepadFeed::Detach()
+void GamepadFeed::Detach(std::size_t slot)
 {
-    if (!controller_)
-        return;
-    controller_.extendedGamepad.valueChangedHandler = nil;
-    controller_.handlerQueue = previous_queue_ ?: dispatch_get_main_queue();
-    controller_ = nil;
-    previous_queue_ = nil;
-}
-
-bool GamepadFeed::Follow(GCController* controller)
-{
-    if (!controller.extendedGamepad)
-        controller = nil;
-    if (started_ && controller == controller_)
-        return controller != nil;
-    started_ = true;
-    Detach();
+    GCController* controller = controllers_[slot];
+    if (!controller) return;
+    ++delivery_->generations[slot];
+    controller.extendedGamepad.valueChangedHandler = nil;
+    controller.handlerQueue = previous_queues_[slot] ?: dispatch_get_main_queue();
+    controllers_[slot] = nil;
+    previous_queues_[slot] = nil;
     const std::weak_ptr<Delivery> weak = delivery_;
-    if (!controller)
-    {
-        // Release every button the previous controller may have held.
-        dispatch_async(queue_, ^{
-            if (const auto delivery = weak.lock(); delivery && delivery->open.load())
-                delivery->sink({});
-        });
-        return false;
-    }
-    controller_ = controller;
-    previous_queue_ = controller.handlerQueue;
-    controller.handlerQueue = queue_;
-    controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad* gamepad, GCControllerElement*) {
-        if (const auto delivery = weak.lock(); delivery && delivery->open.load())
-            delivery->sink(ReadGamepad(gamepad));
-    };
-    GCExtendedGamepad* pad = controller.extendedGamepad;
     dispatch_async(queue_, ^{
         if (const auto delivery = weak.lock(); delivery && delivery->open.load())
-            delivery->sink(ReadGamepad(pad));
+            delivery->sink(slot, std::nullopt);
     });
-    return true;
+}
+
+GCController* GamepadFeed::Follow(GCController* preferred)
+{
+    NSArray<GCController*>* connected = GCController.controllers;
+    for (std::size_t slot = 0; slot < controllers_.size(); ++slot)
+        if (controllers_[slot] && ![connected containsObject:controllers_[slot]]) Detach(slot);
+    // Honour the active controller when the player's first slot is initially
+    // assigned, then retain it and every other device until removal.
+    NSMutableArray<GCController*>* ordered = [NSMutableArray arrayWithArray:connected];
+    if (preferred && [ordered containsObject:preferred])
+    {
+        [ordered removeObject:preferred];
+        [ordered insertObject:preferred atIndex:0];
+    }
+    for (GCController* controller in ordered)
+    {
+        if (!controller.extendedGamepad ||
+            std::find(controllers_.begin(), controllers_.end(), controller) != controllers_.end()) continue;
+        auto free = std::find(controllers_.begin(), controllers_.end(), nil);
+        if (free == controllers_.end()) break;
+        const std::size_t slot = static_cast<std::size_t>(free - controllers_.begin());
+        *free = controller;
+        previous_queues_[slot] = controller.handlerQueue;
+        controller.handlerQueue = queue_;
+        const unsigned generation = ++delivery_->generations[slot];
+        const std::weak_ptr<Delivery> weak = delivery_;
+        controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad* gamepad, GCControllerElement*) {
+            if (const auto delivery = weak.lock(); delivery && delivery->open.load() &&
+                delivery->generations[slot].load() == generation)
+                delivery->sink(slot, ReadGamepad(gamepad));
+        };
+        GCExtendedGamepad* pad = controller.extendedGamepad;
+        dispatch_async(queue_, ^{
+            if (const auto delivery = weak.lock(); delivery && delivery->open.load() &&
+                delivery->generations[slot].load() == generation)
+                delivery->sink(slot, ReadGamepad(pad));
+        });
+    }
+    return controllers_[0];
+}
+
+bool GamepadFeed::Connected() const
+{
+    return std::any_of(controllers_.begin(), controllers_.end(), [](GCController* pad) { return pad != nil; });
 }
 
 lunanx::input::ControllerFamily ControllerFamilyOf(GCController* controller)

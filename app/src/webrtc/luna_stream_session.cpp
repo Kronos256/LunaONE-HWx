@@ -392,7 +392,21 @@ void LunaStreamSession::Stop(bool end_remote_session)
         if (!session_id_.empty())
             client_.TerminateGameSession(std::exchange(session_id_, {}));
         else if (!pending_job_id_.empty())
-            client_.CancelGameSessionJob(std::exchange(pending_job_id_, {}));
+        {
+            const auto job_id = std::exchange(pending_job_id_, {});
+            try
+            {
+                client_.CancelGameSessionJob(job_id);
+            }
+            catch (const std::exception&)
+            {
+                // The server may finish provisioning after our last poll,
+                // before it receives the cancellation request.
+                const auto job = client_.GetGameSessionJob(job_id);
+                if (job.session_id.empty()) throw;
+                client_.TerminateGameSession(job.session_id);
+            }
+        }
     }
     catch (const std::exception&)
     {
@@ -431,6 +445,16 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     }
     lock.unlock();
     if (look) SaveKeyboardLook(*look);
+}
+
+void LunaStreamSession::SetExtraGamepad(std::size_t slot, std::optional<input::GamepadState> state)
+{
+    if (!slot || slot >= input::kMaxGamepads) return;
+    std::lock_guard lock(mutex_);
+    if (state)
+        state = input::ApplyControllerOptions(*state, {preferences_.swap_ab, preferences_.swap_xy,
+            preferences_.invert_left_y, preferences_.dpad_as_stick, preferences_.stick_sensitivity});
+    extra_gamepads_[slot] = state;
 }
 
 // The controller's options apply to its own reports; the keyboard is read as
@@ -978,7 +1002,15 @@ void LunaStreamSession::Stream(Connection& connection)
     Report("Connecting to Luna over WebRTC in " + job.region);
 
     input::LunaInputEncoder encoder;
-    input::GamepadState previous;
+    struct PadReport
+    {
+        std::optional<input::GamepadState> previous;
+        bool connected = false;
+        bool announced = false;
+        unsigned connection_repeats = 0, input_repeats = 0;
+        Clock::time_point last_report {}, repeat_after {}, connection_due {};
+    };
+    std::array<PadReport, input::kMaxGamepads> reports;
     bool input_open = false;
     bool client_open = false;
     bool input_ready = false;
@@ -991,9 +1023,6 @@ void LunaStreamSession::Stream(Connection& connection)
     auto last_display = Clock::time_point {};
     auto last_keyframe = Clock::time_point {};
     auto last_picture = Clock::time_point {};
-    auto last_report = Clock::time_point {};
-    unsigned input_repeats = 0;
-    auto repeat_after = Clock::time_point {};
     auto last_motion = Clock::time_point {};
     std::vector<std::vector<std::uint8_t>> repeated_releases;
     auto releases_due = Clock::time_point {};
@@ -1047,31 +1076,57 @@ void LunaStreamSession::Stream(Connection& connection)
         if (!input_ready) return;
         send_keyboard_mouse(now);
         SampleMouseStick(now);
-        input::GamepadState current;
+        input::GamepadSlots current;
         {
             std::lock_guard lock(mutex_);
             // View or Menu waiting for the other, or a short tap ending.
             if (menu_pair_.Waiting() || select_combos_.Waiting()) UpdateGamepad();
-            current = gamepad_;
+            current = extra_gamepads_;
+            current[0] = gamepad_;
         }
-        const bool changed = current != previous;
-        const bool repeat = input_repeats && now >= repeat_after;
-        if ((!changed && !repeat && now - last_report < 500ms) ||
-            !connection.Send(kInputChannel, encoder.EncodeGamepad(current)))
-            return;
-        previous = current;
-        last_report = now;
-        gamepad_reports_.fetch_add(1, std::memory_order_relaxed);
-        if (changed)
+        for (std::size_t slot = 0; slot < current.size(); ++slot)
         {
-            gamepad_changes_.fetch_add(1, std::memory_order_relaxed);
-            input_repeats = 2;
-            repeat_after = now + 12ms;
-        }
-        else if (repeat)
-        {
-            --input_repeats;
-            repeat_after = now + 20ms;
+            auto& report = reports[slot];
+            const bool connected = current[slot].has_value();
+            if (connected != report.connected || (!report.announced && connected))
+            {
+                // Release held inputs before unplugging this player's device.
+                if (!connected && !connection.Send(kInputChannel, encoder.EncodeGamepad({}, slot))) continue;
+                if (!connection.Send(kInputChannel, encoder.EncodeGamepadConnection(slot, connected))) continue;
+                report.connected = connected;
+                report.announced = true;
+                report.previous.reset();
+                report.connection_repeats = 2;
+                report.connection_due = now + 20ms;
+            }
+            // The input channel is unordered and can lose packets. Repeat the
+            // connection event and changed states independently for each pad.
+            if (report.connection_repeats && now >= report.connection_due &&
+                connection.Send(kInputChannel, encoder.EncodeGamepadConnection(slot, connected)))
+            {
+                --report.connection_repeats;
+                report.connection_due = now + 40ms;
+                report.last_report = {};
+            }
+            if (!connected) continue;
+            const bool changed = current[slot] != report.previous;
+            const bool repeat = report.input_repeats && now >= report.repeat_after;
+            if ((!changed && !repeat && now - report.last_report < 500ms) ||
+                !connection.Send(kInputChannel, encoder.EncodeGamepad(*current[slot], slot))) continue;
+            report.previous = current[slot];
+            report.last_report = now;
+            gamepad_reports_.fetch_add(1, std::memory_order_relaxed);
+            if (changed)
+            {
+                gamepad_changes_.fetch_add(1, std::memory_order_relaxed);
+                report.input_repeats = 2;
+                report.repeat_after = now + 12ms;
+            }
+            else if (repeat)
+            {
+                --report.input_repeats;
+                report.repeat_after = now + 20ms;
+            }
         }
     };
     auto last_ping = Clock::time_point {};

@@ -454,9 +454,13 @@ struct Playback
         const auto mix = std::make_shared<PadMix>();
         _mix = mix;
         _gamepads = std::make_unique<lunaone::apple::GamepadFeed>(
-            [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](const lunanx::input::GamepadState& pad) {
+            [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](std::size_t slot, std::optional<lunanx::input::GamepadState> state) {
+                if (slot != 0) {
+                    if (const auto playback = weakPlayback.lock()) playback->stream.SetExtraGamepad(slot, state);
+                    return;
+                }
                 std::lock_guard lock(mix->lock);
-                mix->physical = pad;
+                mix->physical = state.value_or(lunanx::input::GamepadState {});
                 // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
                 const auto sent = overlay->Update(mix->Merged());
                 if (overlay->TakeLeave())
@@ -540,17 +544,17 @@ struct Playback
         [self stopPlaybackWithMessage:message dismiss:NO];
         return;
     }
-    auto controller = lunaone::apple::ActiveGamepad();
-    _controllerSeen = _controllerSeen || controller != nil;
+    auto controller = _gamepads ? _gamepads->Follow(lunaone::apple::ActiveGamepad()) : nil;
+    const bool connected = _gamepads && _gamepads->Connected();
+    _controllerSeen = _controllerSeen || connected;
     // A controller in hand takes over from the on-screen one, which comes back
     // when it disconnects.
-    if ((controller != nil) != _padConnected)
+    if (connected != _padConnected)
     {
-        _padConnected = controller != nil;
+        _padConnected = connected;
         [_touchPad setControlsVisible:_touchWanted && !_padConnected];
     }
-    if (_gamepads)
-        _gamepads->Follow(controller);
+    _playback->stream.SetControllerConnected(connected);
     if (controller) _playback->stream.SetControllerFamily(lunaone::apple::ControllerFamilyOf(controller));
     if (const auto revision = _playback->stream.KeyboardRevision(); revision != _keyboardRevision)
     {

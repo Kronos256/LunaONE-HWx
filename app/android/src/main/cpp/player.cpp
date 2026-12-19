@@ -40,6 +40,7 @@ using namespace std::chrono_literals;
 std::mutex input_mutex;
 std::condition_variable input_changed;
 lunanx::input::GamepadState gamepad;
+lunanx::input::GamepadSlots extra_gamepads;
 // Keyboard keys waiting for the game, under input_mutex.
 struct PendingKey
 {
@@ -555,6 +556,17 @@ void UpdateGamepad(lunanx::input::GamepadState state)
     input_changed.notify_one();
 }
 
+void UpdateExtraGamepad(std::size_t slot, std::optional<lunanx::input::GamepadState> state)
+{
+    if (!slot || slot >= extra_gamepads.size()) return;
+    {
+        std::lock_guard lock(input_mutex);
+        if (extra_gamepads[slot] == state) return;
+        extra_gamepads[slot] = state;
+    }
+    input_changed.notify_one();
+}
+
 void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANativeWindow* surface,
           const lunanx::PlaybackPreferences& settings, const std::string& decoder,
           const std::function<bool()>& cancelled,
@@ -610,11 +622,13 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
                     throw std::runtime_error("Le flux vidéo est reçu, mais MediaCodec n’a affiché aucune image.");
             }
             lunanx::input::GamepadState sent_input;
+            lunanx::input::GamepadSlots extra;
             std::vector<PendingKey> keys;
             std::vector<PendingMouse> mouse;
             {
                 std::lock_guard lock(input_mutex);
                 sent_input = gamepad;
+                extra = extra_gamepads;
                 keys.swap(pending_keys);
                 mouse.swap(pending_mouse);
             }
@@ -622,6 +636,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
             const auto sent = overlay.Update(sent_input);
             if (overlay.TakeLeave()) break;
             session.SetGamepad(sent);
+            for (std::size_t slot = 1; slot < extra.size(); ++slot)
+                session.SetExtraGamepad(slot, extra[slot]);
             // The keyboard: a controller of its own, or keys; Space + Escape leaves.
             bool leave = false;
             for (const auto& [key, location, down] : keys)
@@ -648,7 +664,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, ANati
             }
             std::unique_lock lock(input_mutex);
             input_changed.wait_for(lock, 6ms, [&] {
-                return gamepad != sent_input || !pending_keys.empty() || !pending_mouse.empty();
+                return gamepad != sent_input || extra_gamepads != extra || !pending_keys.empty() || !pending_mouse.empty();
             });
         }
         failure = session.Error();

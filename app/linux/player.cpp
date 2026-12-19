@@ -273,7 +273,7 @@ class AudioAndInput
     ~AudioAndInput()
     {
         if (audio_) SDL_CloseAudioDevice(audio_);
-        if (controller_) SDL_GameControllerClose(controller_);
+        slots_.Close();
         if (decoder_) opus_decoder_destroy(decoder_);
         SDL_Quit();
     }
@@ -294,29 +294,15 @@ class AudioAndInput
         }
     }
 
-    GamepadState Read()
+    lunanx::input::GamepadSlots Read()
     {
         SDL_PumpEvents();
-        if (controller_ && !SDL_GameControllerGetAttached(controller_))
-        {
-            SDL_GameControllerClose(controller_);
-            controller_ = nullptr;
-        }
-        if (!controller_ && Clock::now() >= next_scan_)
-        {
-            next_scan_ = Clock::now() + 500ms;
-            if (const int index = lunaone::desktop::FindGamepad();
-                index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
-                family_ = lunaone::desktop::ControllerFamilyOf(controller_);
-        }
-        if (!controller_) return {};
-        return lunaone::desktop::ReadControllerState(controller_);
+        const auto pads = slots_.Read();
+        if (slots_.First()) family_ = slots_.Family();
+        return pads;
     }
 
-    // A controller is plugged in. Controller thread only.
-    bool Connected() const { return controller_ != nullptr; }
-
-    // The labels printed on the pad read last. Controller thread only.
+    bool Connected() const { return slots_.First() != nullptr; }
     ControllerFamily Family() const { return family_; }
 
   private:
@@ -326,14 +312,13 @@ class AudioAndInput
         self.buffer_.Render({reinterpret_cast<std::int16_t*>(bytes), static_cast<std::size_t>(length) / 2});
     }
 
-    SDL_GameController* controller_{};
+    lunaone::desktop::SdlGamepadSlots slots_;
     ControllerFamily family_ = ControllerFamily::Xbox;
     const int volume_;
     lunanx::audio::PcmBuffer buffer_;
     SDL_AudioDeviceID audio_{};
     OpusDecoder* decoder_ = opus_decoder_create(48000, 2, nullptr);
     std::array<std::int16_t, 5760 * 2> pcm_{};
-    Clock::time_point next_scan_{};
     lunanx::audio::OpusRecovery recovery_;
     bool unpaused_ = false;
 };
@@ -1110,7 +1095,8 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         std::uint32_t previous = 0;
         while (!stop)
         {
-            auto pad = input.Read();
+            const auto pads = input.Read();
+            auto pad = pads[0].value_or(GamepadState {});
             // The on-screen controller adds its buttons and sticks, and steps
             // aside while a controller is in hand.
             state.pad_connected = input.Connected();
@@ -1135,6 +1121,8 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             if (input.Connected()) session.SetControllerFamily(input.Family());
             session.SetControllerConnected(input.Connected());
             session.SetGamepad(sent);
+            for (std::size_t slot = 1; slot < pads.size(); ++slot)
+                session.SetExtraGamepad(slot, pads[slot]);
             std::this_thread::sleep_for(2ms);
         }
     });

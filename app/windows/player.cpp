@@ -1061,8 +1061,9 @@ class Player
             std::uint64_t keyboard_revision = 0;
             while (input_running_.load())
             {
-                lunanx::input::GamepadState pad;
-                const bool connected = controllers.Read(pad);
+                const auto pads = controllers.ReadAll();
+                auto pad = pads[0].value_or(lunanx::input::GamepadState {});
+                const bool connected = std::any_of(pads.begin(), pads.end(), [](const auto& state) { return state.has_value(); });
                 // The on-screen controller adds its buttons and sticks, and
                 // steps aside while a controller is in hand.
                 pad_connected_ = connected;
@@ -1101,10 +1102,14 @@ class Player
                             PostMessageW(target, confirm_cancel, 0, 0);
                     }
                     session_.SetGamepad(sent);
+                    for (std::size_t slot = 1; slot < pads.size(); ++slot)
+                        session_.SetExtraGamepad(slot, pads[slot]);
                 }
                 else
                 {
                     session_.SetGamepad(overlay_.Update({}));
+                    for (std::size_t slot = 1; slot < pads.size(); ++slot)
+                        session_.SetExtraGamepad(slot, pads[slot] ? std::optional(lunanx::input::GamepadState {}) : std::nullopt);
                 }
                 // The on-screen keyboard opened, closed or changed: draw it again.
                 if (const auto revision = session_.KeyboardRevision(); revision != keyboard_revision)
