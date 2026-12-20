@@ -185,6 +185,8 @@ struct Playback
     CADisplayLink* _displayLink;
     UIStackView* _statusPanel;
     UIImageView* _launchLogo;
+    UIButton* _cancelLaunch;
+    UIAlertController* _launchConfirmation;
     NSArray<UIView*>* _squares;
     int _launchStage, _launchPulse;
     UILabel* _status;
@@ -322,7 +324,6 @@ struct Playback
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:18],
         [_hud.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
         [_statusPanel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [_statusPanel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
         [_statusPanel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:22],
         [_statusPanel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-22],
     ]];
@@ -332,8 +333,8 @@ struct Playback
     exit.delegate = self;
     [surface.superview addGestureRecognizer:exit];
 
-    // The on-screen controller, above the picture and the launch screen, unless
-    // the settings turned it off: then nothing of it shows, not even its button.
+    // The on-screen controller appears with the first picture, unless the
+    // settings turned it off or a physical controller is connected.
     const auto preferences = lunanx::LoadPlaybackPreferences();
     _touchWanted = YES;
     _padConnected = lunaone::apple::ActiveGamepad() != nil;
@@ -372,6 +373,7 @@ struct Playback
             LunaPlayerController* strongSelf = weakSelf;
             if (strongSelf && strongSelf->_playback) strongSelf->_playback->stream.ToggleKeyboard();
         }];
+        _touchPad.hidden = YES;
         [self.view addSubview:_touchPad];
     }
     _keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:self.view.bounds];
@@ -386,6 +388,30 @@ struct Playback
         return strongSelf->_playback->stream.TouchKeyboard(kPhases[phase & 3], finger, x, y, width, height);
     };
     [self.view addSubview:_keyboardView];
+
+    // Keep the launch action above the gamepad and keyboard, inside the safe area.
+    _cancelLaunch = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration* cancelStyle = [UIButtonConfiguration filledButtonConfiguration];
+    cancelStyle.title = Translated(@"Annuler le lancement du jeu");
+    cancelStyle.baseBackgroundColor = [UIColor colorWithRed:.16 green:.11 blue:.29 alpha:1];
+    cancelStyle.baseForegroundColor = UIColor.whiteColor;
+    cancelStyle.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cancelStyle.contentInsets = NSDirectionalEdgeInsetsMake(10, 20, 10, 20);
+    _cancelLaunch.configuration = cancelStyle;
+    _cancelLaunch.translatesAutoresizingMaskIntoConstraints = NO;
+    [_cancelLaunch addTarget:self action:@selector(confirmCancelLaunch) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_cancelLaunch];
+    auto centerStatus = [_statusPanel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
+    centerStatus.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        [_cancelLaunch.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [_cancelLaunch.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:16],
+        [_cancelLaunch.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
+        [_cancelLaunch.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [_statusPanel.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
+        [_statusPanel.bottomAnchor constraintLessThanOrEqualToAnchor:_cancelLaunch.topAnchor constant:-8],
+        centerStatus,
+    ]];
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(closePlayer)]];
 }
 
@@ -619,7 +645,9 @@ struct Playback
             if (_presented++ == 0)
             {
                 _firstFrame = now;
-                _statusPanel.hidden = _launchLogo.hidden = YES;
+                _statusPanel.hidden = _launchLogo.hidden = _cancelLaunch.hidden = YES;
+                _touchPad.hidden = NO;
+                [self dismissLaunchConfirmation];
             }
             else
             {
@@ -661,6 +689,37 @@ struct Playback
         ? UIInterfaceOrientationLandscapeRight : [super preferredInterfaceOrientationForPresentation];
 }
 
+- (void)confirmCancelLaunch
+{
+    if (_presented || !_playback || _stopping || self.presentedViewController) return;
+    _launchConfirmation = [UIAlertController alertControllerWithTitle:Translated(@"Annuler le lancement du jeu")
+        message:Translated(@"Êtes-vous sûr ?") preferredStyle:UIAlertControllerStyleAlert];
+    __weak LunaPlayerController* weakSelf = self;
+    [_launchConfirmation addAction:[UIAlertAction actionWithTitle:Translated(@"Non")
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction*) {
+            LunaPlayerController* player = weakSelf;
+            if (player) player->_launchConfirmation = nil;
+        }]];
+    [_launchConfirmation addAction:[UIAlertAction actionWithTitle:Translated(@"Oui")
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+            LunaPlayerController* player = weakSelf;
+            if (!player) return;
+            player->_launchConfirmation = nil;
+            if (!player->_presented && player->_playback && !player->_stopping)
+                [player closePlayer];
+        }]];
+    [self presentViewController:_launchConfirmation animated:YES completion:nil];
+}
+
+- (void)dismissLaunchConfirmation
+{
+    if (_launchConfirmation)
+    {
+        [_launchConfirmation dismissViewControllerAnimated:NO completion:nil];
+        _launchConfirmation = nil;
+    }
+}
+
 - (void)closePlayer
 {
     _endRemoteOnStop = YES;
@@ -683,6 +742,8 @@ struct Playback
     _dismissOnStop = _dismissOnStop || dismiss;
     if (_stopping)
         return;
+    _cancelLaunch.hidden = YES;
+    [self dismissLaunchConfirmation];
     [_displayLink invalidate];
     _displayLink = nil;
     // Stops controller delivery and waits for a handler in progress, so the
