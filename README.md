@@ -141,7 +141,8 @@ project backups.
 
 | Build | Base | Summary |
 | --- | --- | --- |
-| **V1.6-HWx-r5** (current) | LunaONE **V1.6** | Artwork is no longer held twice: a cached GPU texture stands in for a picture whose decoded copy was released, so the decoded cache drops to 48 MB by default and a full browse peaks at about 257 MB instead of 318. Adds Settings › Advanced settings › Artwork cache (Cache des jaquettes), 24-128 MB. Same GPU interface as r4. |
+| **V2.0.3-HWx** (current) | LunaONE **V2.0.3** | Upstream V2.0.3 (app 2.0.3): the new library interface (sections bar, covers wall, starry background) with settings in categories, menu buttons by their printed letter, the V1.7/V1.8 shortcuts and Select combos, local multiplayer, automatic video settings, and sign-in by verification link. The RK3566 work (hardware H.264 on the Hantro VPU, zero-copy, clock caps, quiet journal, GPU interface) is unchanged; verified on device (`backend=v4l2request pix_fmt=drm_prime`). |
+| V1.6-HWx-r5 | LunaONE **V1.6** | Artwork is no longer held twice: a cached GPU texture stands in for a picture whose decoded copy was released, so the decoded cache drops to 48 MB by default and a full browse peaks at about 257 MB instead of 318. Adds Settings › Advanced settings › Artwork cache (Cache des jaquettes), 24-128 MB. Same GPU interface as r4. |
 | V1.6-HWx-r4 | LunaONE **V1.6** | Bounds the interface's image caches (GPU textures 32 MB, resized images 24 MB, decoded originals 128 MB), so memory no longer climbs with the library. |
 | V1.6-HWx-r3 | LunaONE **V1.6** | Draws the interface on the GPU (SDL/OpenGL ES) instead of the software rasteriser, so it holds 60 fps instead of 5-15 (Settings › Advanced settings › Interface on the GPU (Interface sur le GPU), on by default). Also a faster D-pad repeat and the frame-pacing fix. |
 | V1.6-HWx-r2 | LunaONE **V1.6** | Translates the Settings rows this fork adds (they stayed in French in the English interface). Same binary otherwise. |

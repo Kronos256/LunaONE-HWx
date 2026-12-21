@@ -41,6 +41,7 @@ V1.6-HWx). The binary is `build/release-binaries/LunaONE-Vx.y-HWx[-rN]`.
 | V1.6-HWx-r3 | V1.6 | **Interface drawn on the GPU** (60 fps instead of 5–15), faster D-pad repeat, frame pacing. |
 | V1.6-HWx-r4 | V1.6 | Bounds the interface image caches (memory no longer climbs with the library). |
 | V1.6-HWx-r5 | V1.6 | Artwork is no longer held twice (texture stands in for the decoded picture) + **Artwork cache (Cache des jaquettes)** setting. |
+| V2.0.3-HWx | V2.0.3 | Upstream V2.0.3 merged (new library interface, settings categories, letter-based menu buttons, V1.7/V1.8 shortcuts and Select combos, local multiplayer, verification-link sign-in). RK3566 hardware decode/zero-copy/clocks/journal/GPU interface unchanged. |
 
 Relevant commits (oldest first):
 
@@ -58,6 +59,7 @@ b6d5d3a  Bound the decoded-artwork cache to 128 MB (least recently drawn first)
 4edde75  Let a cached texture stand in for the decoded picture, so art is not held twice
 ab2cf2d  Raise the decoded-picture budget to 48 MB (fewer evictions)
 eed2036  Settings: an Artwork cache row (Cache des jaquettes), 24 to 128 MB, for the decoded artwork
+ccfd2f7  Merge upstream V2.0.3 into rk3566-hwdec
 ```
 
 ## 1. Hardware H.264 decoding (RK3566)
@@ -144,6 +146,29 @@ stand in:
   `app/knulli/main.cpp` (readiness + settings), `playback_preferences.*`,
   `library_scene.*`, `i18n.cpp`.
 
+## 7. Upstream V2.0.3 sync — V2.0.3-HWx
+
+Upstream moved V1.6 -> V2.0.3 (V2.0 interface rewrite, V1.7/V1.8 shortcuts and
+Select combos, V2.0.2 local multiplayer, V2.0.1 verification-link sign-in).
+This sync is a **merge** (`ccfd2f7`), not a rebase, so the fork commits keep
+their hashes and dates; the `gpu-ui` worktree (PR #9) is untouched and still
+V1.6-based.
+
+- Conflicts were only README, `playback_preferences.cpp` and
+  `library_scene.*`. The settings file keeps the fork's fields first
+  (zero-copy, clock caps, detailed logs, GPU interface, artwork cache), then
+  upstream's Select-combination fields, in both the writer and the reader, so
+  an existing `playback_preferences.txt` keeps parsing as it did.
+- `library_scene` keeps the fork's host choices (decoder, GPU interface,
+  artwork cache, clock-cap frequency lists) on upstream's new
+  `PlaybackChoices` signature, and the faster D-pad repeat timing.
+- The GPU canvas takes upstream's new `Path` and starfield `Space` paint
+  kinds; artwork now loads through upstream's disk image cache (the Amazon
+  host allow-list moved there with it).
+- Verified on the device: two games streamed with
+  `decoder backend=v4l2request pix_fmt=drm_prime` and
+  `hwdec_zerocopy enabled` in the journal.
+
 ## Memory measured on the device
 
 Same browse (right through the library and back), peak RSS:
@@ -200,7 +225,8 @@ climbing.
 
 ## Current state
 
-- `rk3566-hwdec` tip: `README: name the GPU settings in English, with the French
-  in parentheses` on top of the r5 settings commit.
-- Latest release: **V1.6-HWx-r5** (`V1.6-HWx-r5.zip`, static binary).
-- Upstream PR #9: GPU interface + bounded caches, 7 commits, mergeable.
+- `rk3566-hwdec` tip: `README: list the V2.0.3-HWx build` on top of the
+  upstream V2.0.3 merge (`ccfd2f7`).
+- Latest release: **V2.0.3-HWx** (`V2.0.3-HWx.zip`, static binary).
+- Upstream PR #9: GPU interface + bounded caches, 7 commits; still based on
+  V1.6 (the `gpu-ui` worktree was not part of the V2.0.3 sync).
