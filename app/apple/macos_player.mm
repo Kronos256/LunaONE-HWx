@@ -60,6 +60,14 @@ namespace
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
+// A and B as LunaONE's own screens read them: by the letters on the pad.
+lunanx::input::ControllerOptions MenuButtonsOf(GCController* pad)
+{
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    return lunanx::input::MenuButtons(ControllerFamilyOf(pad) == lunanx::input::ControllerFamily::Nintendo,
+                                      preferences.swap_ab, preferences.swap_xy);
+}
+
 std::uint64_t ResidentBytes()
 {
     mach_task_basic_info_data_t info {};
@@ -167,7 +175,10 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
     {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        auto iconURL = [NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"LunaONE.png"];
+        const auto executableFolder = NSBundle.mainBundle.executableURL.URLByDeletingLastPathComponent;
+        const auto iconURL = [executableFolder URLByAppendingPathComponent:@"LunaONEIcon.png"];
+        const auto logoURL = [NSBundle.mainBundle URLForResource:@"LunaONE" withExtension:@"png"] ?:
+                             [executableFolder URLByAppendingPathComponent:@"LunaONE.png"];
         if (auto icon = [[NSImage alloc] initWithContentsOfURL:iconURL])
             NSApp.applicationIconImage = icon;
         const auto style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
@@ -206,7 +217,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         hud.drawsBackground = YES;
         hud.translatesAutoresizingMaskIntoConstraints = NO;
         hud.hidden = YES;
-        // The on-screen keyboard over the game (L1 + L2 + R1 + R2).
+        // The on-screen keyboard over the game (View + Menu).
         auto keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:window.contentView.bounds];
         keyboardView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         keyboardView.hidden = YES;
@@ -230,7 +241,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             [launchBackground.bottomAnchor constraintEqualToAnchor:window.contentView.bottomAnchor]
         ]];
         auto launchLogo = [[NSImageView alloc] init];
-        launchLogo.image = NSApp.applicationIconImage;
+        launchLogo.image = [[NSImage alloc] initWithContentsOfURL:logoURL];
         launchLogo.translatesAutoresizingMaskIntoConstraints = NO;
         auto cover = [[NSImageView alloc] init];
         cover.imageScaling = NSImageScaleProportionallyUpOrDown;
@@ -297,9 +308,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
             if (GCController* pad = ActiveGamepad())
             {
                 const auto family = ControllerFamilyOf(pad);
+                using lunanx::input::PadButton;
+                const bool swapped = MenuButtonsOf(pad).swap_ab;
                 question += "\n\n" + lunanx::TrFormat("{} : Oui    {} : Non",
-                    {lunanx::input::PadButtonName(family, lunanx::input::PadButton::A),
-                     lunanx::input::PadButtonName(family, lunanx::input::PadButton::B)});
+                    {lunanx::input::PadButtonName(family, swapped ? PadButton::B : PadButton::A),
+                     lunanx::input::PadButtonName(family, swapped ? PadButton::A : PadButton::B)});
             }
             confirm.informativeText = [NSString stringWithUTF8String:question.c_str()] ?: @"";
             [confirm addButtonWithTitle:[NSString stringWithUTF8String:lunanx::Tr("Non").c_str()] ?: @"Non"];
@@ -404,18 +417,16 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
         auto* active_session = &session;
         // Declared after the session so that it stops delivering before the session goes away.
         GamepadFeed gamepads([active_session, overlay, exitRequested, launching, window, cancelAction,
-                              previous = std::uint32_t {0}](const lunanx::input::GamepadState& pad) mutable {
+                              previous = std::uint32_t {0}](std::size_t slot, std::optional<lunanx::input::GamepadState> state) mutable {
+            if (slot != 0) { active_session->SetExtraGamepad(slot, state); return; }
+            const auto pad = state.value_or(lunanx::input::GamepadState {});
             const std::uint32_t pressed = pad.buttons & ~previous;
             previous = pad.buttons;
-            if (lunanx::input::ExitStreamChord(pad))
-            {
-                exitRequested->store(true);
-                return;
-            }
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui and B Non.
             if (launching->load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
             {
-                const bool yes = pressed & lunanx::input::kA;
+                const bool yes = lunanx::input::MenuPressed(static_cast<std::uint16_t>(pressed),
+                                                            MenuButtonsOf(ActiveGamepad())) & lunanx::input::kA;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (NSWindow* sheet = window.attachedSheet)
                         [window endSheet:sheet returnCode:yes ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
@@ -423,7 +434,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                         cancelAction.block();
                 });
             }
-            active_session->SetGamepad(overlay->Update(pad));
+            // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+            const auto sent = overlay->Update(pad);
+            if (overlay->TakeLeave())
+            {
+                exitRequested->store(true);
+                return;
+            }
+            active_session->SetGamepad(sent);
         });
         auto* gamepad_feed = &gamepads;
         const auto pointer = std::make_shared<PointerState>();
@@ -450,14 +468,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                                 (i == pulse ? NSColor.whiteColor : [NSColor colorWithWhite:1 alpha:.25]).CGColor;
                     }
                 }
-                GCController* controller = ActiveGamepad();
+                GCController* controller = gamepad_feed->Follow(ActiveGamepad());
                 if (controller != previous_controller)
                 {
                     previous_controller = controller;
                     if (controller)
                         std::cerr << "macOS gamepad: " << (controller.productCategory.UTF8String ?: "extended gamepad") << '\n';
                 }
-                metrics.physical_controller = metrics.physical_controller || controller != nil;
+                metrics.physical_controller = metrics.physical_controller || gamepad_feed->Connected();
                 if (controller) active_session->SetControllerFamily(ControllerFamilyOf(controller));
                 if (const auto revision = active_session->KeyboardRevision(); revision != keyboardRevision)
                 {
@@ -465,7 +483,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                     [keyboardView showKeyboard:active_session->Keyboard()];
                 }
                 // A controller takes priority over the keyboard and the mouse.
-                active_session->SetControllerConnected(controller != nil);
+                active_session->SetControllerConnected(gamepad_feed->Connected());
                 // Keys still held when the window loses focus would stay held in the game.
                 const bool focused = window.isKeyWindow && NSApp.isActive;
                 if (!focused && pointer->focused)
@@ -488,11 +506,12 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game,
                     pointer->Show(controller ? InvisibleCursor() : pointer->game ?: NSCursor.arrowCursor,
                                   focused && NSPointInRect(mouse, window.contentView.bounds));
                 }
-                gamepad_feed->Follow(controller);
                 // A hosted layer does not follow the screen's scale: keep the
                 // picture at the display's pixel density after a screen change.
                 if (renderer && renderer->Layer().contentsScale != window.backingScaleFactor)
                     renderer->Layer().contentsScale = window.backingScaleFactor;
+                // The controller reports changes only: View + Menu held still is checked here.
+                if (overlay->TakeLeave()) exitRequested->store(true);
                 if (exitRequested->load())
                 {
                     [window close];

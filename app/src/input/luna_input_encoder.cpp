@@ -104,14 +104,15 @@ std::uint64_t WallClockMilliseconds()
         std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
-std::vector<std::uint8_t> LunaInputEncoder::EncodeGamepad(const GamepadState& state)
+std::vector<std::uint8_t> LunaInputEncoder::EncodeGamepad(const GamepadState& state, std::size_t slot)
 {
     const std::uint64_t now = WallClockMilliseconds();
     ProtoWriter timing;
     timing.Varint(1, now).Varint(3, 4).Varint(8, now);
 
     ProtoWriter pad;
-    pad.Varint(2, ++sequence_)
+    if (slot != 0) pad.Varint(1, slot);
+    pad.Varint(2, ++sequences_.at(slot))
         .Varint(3, state.buttons)
         .Varint(4, TriggerToLuna(state.left_trigger))
         .Varint(5, TriggerToLuna(state.right_trigger))
@@ -124,6 +125,16 @@ std::vector<std::uint8_t> LunaInputEncoder::EncodeGamepad(const GamepadState& st
     ProtoWriter message;
     message.Message(kGamepadStateField, pad);
     return message.data();
+}
+
+// DCV GamePadConnectionEvent (field 105): device id, status (0 attached,
+// 1 detached), with the default X360 device type.
+std::vector<std::uint8_t> LunaInputEncoder::EncodeGamepadConnection(std::size_t slot, bool connected)
+{
+    ProtoWriter event;
+    if (slot != 0) event.Varint(1, slot);
+    if (!connected) event.Varint(2, 1);
+    return Wrap(105, event);
 }
 
 std::vector<std::uint8_t> LunaInputEncoder::EncodeKey(const std::string& key, KeyLocation location, bool down)

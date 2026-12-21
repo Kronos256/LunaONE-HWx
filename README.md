@@ -3,7 +3,7 @@
 A fork of **[LunaONE](https://github.com/kazar-root/LunaONE)** that decodes H.264 on the
 Rockchip **RK3566** VPU under mainline Linux (ROCKNIX / KNULLI handhelds) instead of on
 the CPU. Upstream LunaONE is by **KazaR-RooT**; this fork is by **Kronos256** and tracks
-upstream `main` (currently **V1.6**). It answers
+upstream `main` (currently **V2.0.3**). It answers
 [kazar-root/LunaONE#7](https://github.com/kazar-root/LunaONE/issues/7).
 
 ## What was done
@@ -22,6 +22,10 @@ upstream `main` (currently **V1.6**). It answers
   software fallback is detected from the first frame's pixel format and reported as such.
 - **Self-contained build.** A static aarch64 FFmpeg 9.0 carrying the ROCKNIX v4l2-request
   patch can be linked in, so the binary brings the decoder with it (no `libav*` dependency).
+- **Upstream V2.0.3.** The fork tracks upstream V2.0.3 (app 2.0.3): the new library
+  interface and settings categories, letter-based menu buttons, the V1.7/V1.8
+  shortcuts and Select combos, local multiplayer, and sign-in by verification link.
+  The RK3566 work above is unchanged.
 
 ## How it was achieved
 

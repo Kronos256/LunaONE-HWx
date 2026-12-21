@@ -260,6 +260,8 @@ const std::vector<AmazonMarket>& AmazonMarkets()
         // Pays sans boutique Amazon propre (voir AmazonMarket::domain), langues par défaut de Luna.
         {"at", "Autriche (amazon.de)", "de", "A1PA6795UKMFR9", "de", "Österreich",
          "de", "de", "AT", "de_DE", "Europe/Vienna"},
+        // Keep the saved "pt" country and the current Spanish endpoints until Amazon confirms
+        // the Portuguese marketplace and its Luna and device-sign-in endpoints.
         {"pt", "Portugal (amazon.es)", "es", "A1RKKUPIHCS9HS", "pt", "Portugal",
          "es", "es", "PT", "pt_PT", "Europe/Lisbon"},
         {"lu", "Luxembourg (amazon.de)", "de", "A1PA6795UKMFR9", "fr", "Lëtzebuerg",
@@ -347,7 +349,10 @@ DeviceRegistration AmazonAuth::SignInWithCode(
         "{s:{s:s,s:s},s:s}", "code_pair", "public_code", public_code.c_str(),
         "private_code", private_code.c_str(), "use_global_authentication", "true"), true);
     const std::string payload = serialize(body.get());
-    int delay = interval;
+    // Poll quickly so a confirmation reaches the app within a few seconds;
+    // a refusal to go that fast still backs off below.
+    const int poll_delay = std::min(interval, 4);
+    int delay = poll_delay;
     while (Clock::now() < expires)
     {
         const auto next_poll = std::min(expires, Clock::now() + std::chrono::seconds(delay));
@@ -391,7 +396,7 @@ DeviceRegistration AmazonAuth::SignInWithCode(
         check_cancelled();
         if (outcome == DeviceCodePollResult::Pending)
         {
-            delay = interval;
+            delay = poll_delay;
             continue;
         }
         if (outcome == DeviceCodePollResult::Retry)

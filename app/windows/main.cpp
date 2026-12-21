@@ -11,7 +11,9 @@
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/amazon_auth.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
+#include "ui/space_stars.hpp"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -209,9 +211,34 @@ class Desktop final : public lunanx::ui::SceneHost
         Redraw();
     }
 
-    void OpenUrl(const std::string& address) override
+    bool OpenUrl(const std::string& address) override
     {
-        ShellExecuteW(window_, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const auto result = ShellExecuteW(window_, L"open", Wide(address).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<INT_PTR>(result) > 32;
+    }
+
+    bool CopyText(const std::string& text) override
+    {
+        const auto wide = Wide(text);
+        const auto length = wide.size() + 1;
+        const HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, length * sizeof(wchar_t));
+        if (!data) return false;
+        auto* buffer = static_cast<wchar_t*>(GlobalLock(data));
+        if (!buffer)
+        {
+            GlobalFree(data);
+            return false;
+        }
+        std::copy_n(wide.c_str(), length, buffer);
+        GlobalUnlock(data);
+        bool copied = false;
+        if (OpenClipboard(window_))
+        {
+            copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+            CloseClipboard();
+        }
+        if (!copied) GlobalFree(data);
+        return copied;
     }
 
     void Quit() override { DestroyWindow(window_); }
@@ -521,6 +548,36 @@ class Desktop final : public lunanx::ui::SceneHost
             target_->PopLayer();
             break;
         }
+        case Paint::Kind::Path:
+        {
+            if (paint.points.size() < 2) break;
+            ComPtr<ID2D1PathGeometry> geometry;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(factory_->CreatePathGeometry(geometry.GetAddressOf())) ||
+                FAILED(geometry->Open(sink.GetAddressOf())))
+                break;
+            sink->BeginFigure({paint.points[0].x, paint.points[0].y},
+                              paint.closed ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+            for (std::size_t i = 1; i < paint.points.size(); ++i)
+                sink->AddLine({paint.points[i].x, paint.points[i].y});
+            sink->EndFigure(paint.closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+            if (FAILED(sink->Close())) break;
+            if (paint.closed && (paint.color >> 24) != 0)
+            {
+                brush->SetColor(Color(paint.color, paint.opacity));
+                target_->FillGeometry(geometry.Get(), brush);
+            }
+            if (paint.stroke > 0 && (paint.stroke_color >> 24) != 0)
+            {
+                ComPtr<ID2D1StrokeStyle> style;
+                factory_->CreateStrokeStyle({D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                             D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_SOLID, 0},
+                                            nullptr, 0, style.GetAddressOf());
+                brush->SetColor(Color(paint.stroke_color, paint.opacity));
+                target_->DrawGeometry(geometry.Get(), brush, paint.stroke, style.Get());
+            }
+            break;
+        }
         case Paint::Kind::Icon:
         {
             const float side = std::min(box.w, box.h), unit = side / 24;
@@ -548,6 +605,30 @@ class Desktop final : public lunanx::ui::SceneHost
             ComPtr<ID2D1LinearGradientBrush> gradient;
             target_->CreateLinearGradientBrush({{0, rect.top}, {0, rect.bottom}}, collection.Get(), gradient.GetAddressOf());
             target_->FillRectangle(rect, gradient.Get());
+            break;
+        }
+        case Paint::Kind::Space:
+        {
+            // The starfield, shown only inside the box.
+            const auto size = target_->GetSize();
+            if (size.width != stars_width_ || size.height != stars_height_)
+            {
+                stars_ = lunanx::ui::SpaceStars(size.width, size.height);
+                stars_width_ = size.width;
+                stars_height_ = size.height;
+            }
+            target_->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            brush->SetColor(Color(lunanx::ui::kSpaceSky));
+            target_->FillRectangle(rect, brush);
+            for (const auto& star : stars_)
+            {
+                if (star.x + star.radius < rect.left || star.x - star.radius > rect.right ||
+                    star.y + star.radius < rect.top || star.y - star.radius > rect.bottom)
+                    continue;
+                brush->SetColor(Color(star.color));
+                target_->FillEllipse({{star.x, star.y}, star.radius, star.radius}, brush);
+            }
+            target_->PopAxisAlignedClip();
             break;
         }
         case Paint::Kind::Backdrop:
@@ -629,21 +710,23 @@ class Desktop final : public lunanx::ui::SceneHost
         }
         else
         {
-            const auto host = address.substr(8, address.find('/', 8) - 8);
-            if (!address.starts_with("https://") ||
-                !(host.ends_with(".media-amazon.com") || host.ends_with(".images-amazon.com")))
-                return {};
-            const auto response = lunanx::HttpClient {}.Get(address, "LunaONE", {}, 3, 8);
-            if (response.status_code != 200 || response.body.empty() || response.body.size() > 8 * 1024 * 1024) return {};
+            // From the disk cache, or downloaded and kept there.
+            const auto bytes = lunanx::ui::ImageBytes(address);
+            if (bytes.empty()) return {};
             ComPtr<IWICStream> stream;
             if (FAILED(wic_->CreateStream(stream.GetAddressOf())) ||
-                FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(response.body.data())),
-                                                    static_cast<DWORD>(response.body.size()))) ||
+                FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(const_cast<char*>(bytes.data())),
+                                                    static_cast<DWORD>(bytes.size()))) ||
                 FAILED(wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
                                                      decoder.GetAddressOf())))
+            {
+                lunanx::ui::ForgetImage(address);
                 return {};
-            // The stream reads the response: decode fully before it goes away.
-            return Convert(decoder.Get());
+            }
+            // The stream reads the bytes: decode fully before they go away.
+            auto picture = Convert(decoder.Get());
+            if (!picture) lunanx::ui::ForgetImage(address);
+            return picture;
         }
         return Convert(decoder.Get());
     }
@@ -673,6 +756,9 @@ class Desktop final : public lunanx::ui::SceneHost
     std::map<std::pair<int, int>, ComPtr<IDWriteTextFormat>> formats_;
     std::map<std::string, ComPtr<IWICBitmap>> decoded_;
     std::map<std::string, ComPtr<ID2D1Bitmap>> bitmaps_;
+    // The starfield for the current size.
+    std::vector<lunanx::ui::Star> stars_;
+    float stars_width_ = 0, stars_height_ = 0;
     std::set<std::string> requested_;
     std::deque<std::string> queue_;
     std::mutex images_mutex_;

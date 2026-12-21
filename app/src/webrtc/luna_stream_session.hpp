@@ -7,6 +7,8 @@
 #include "input/keyboard_relay.hpp"
 #include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
+#include "input/menu_pair_filter.hpp"
+#include "input/select_combos.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "luna/luna_client.hpp"
@@ -59,6 +61,7 @@ class LunaStreamSession
     void Start();
     void Stop(bool end_remote_session = false);
     void SetGamepad(const input::GamepadState& state);
+    void SetExtraGamepad(std::size_t slot, std::optional<input::GamepadState> state);
     // Keyboard and mouse, from the interface thread; dropped until the game's
     // input channel is open. A key is named as a browser's KeyboardEvent.key
     // ("a", "A", "Enter", "ArrowUp", "Shift"…). Returns true when the key
@@ -86,7 +89,7 @@ class LunaStreamSession
         return keyboard_as_controller_.load() ? mouse_engaged_.load() : pointer_relative_.load();
     }
     // The on-screen keyboard over the game, opened and closed with
-    // L1 + L2 + R1 + R2 (LB + LT + RB + RT): what to draw, nothing while it is
+    // View + Menu (Select + Start) pressed briefly: what to draw, nothing while it is
     // closed. The revision changes with what it shows, to redraw it then;
     // asked each frame, it also moves the keyboard a finger holds and fills
     // the bar that shows how long it was held.
@@ -108,7 +111,7 @@ class LunaStreamSession
     bool TouchKeyboard(KeyboardTouch phase, std::uint64_t finger, float x, float y, float width, float height,
                        float max_unit = 76);
     // « ABC » on the on-screen controller: opens or closes the keyboard as
-    // L1 + L2 + R1 + R2 does. Nothing before the game shows, or with the
+    // View + Menu does. Nothing before the game shows, or with the
     // keyboard turned off in the settings.
     void ToggleKeyboard();
     // The keyboard's hint names the buttons as this controller shows them.
@@ -123,6 +126,12 @@ class LunaStreamSession
     void Stream(Connection& connection);
     bool Wait(std::chrono::milliseconds delay) const;
     void Report(const std::string& status) const;
+    // A/B and X/Y on the purple keyboard: by the letters on the pad.
+    input::ControllerOptions KeyboardButtons() const
+    {
+        const bool nintendo = static_cast<input::ControllerFamily>(family_.load()) == input::ControllerFamily::Nintendo;
+        return input::MenuButtons(nintendo, preferences_.swap_ab, preferences_.swap_xy);
+    }
 
     const luna::LunaClient& client_;
     luna::Game game_;
@@ -139,6 +148,7 @@ class LunaStreamSession
     std::string pending_job_id_;
     std::string session_id_;
     input::GamepadState gamepad_;
+    input::GamepadSlots extra_gamepads_;
     int face_samples_ = 0;
     // Keyboard and mouse messages waiting for the network thread, under mutex_.
     struct KeyboardMouseMessage
@@ -154,6 +164,12 @@ class LunaStreamSession
     // into gamepad_ by UpdateGamepad (under mutex_).
     input::KeyboardGamepad keyboard_pad_;
     input::GamepadState controller_pad_;
+    // View and Menu wait a moment for each other before reaching the game:
+    // together, they are the keyboard's and the exit's (under mutex_).
+    input::MenuPairFilter menu_pair_;
+    // Select + LB / RB, D-pad or A / B / X / Y, when the settings ask for
+    // them (under mutex_).
+    input::SelectCombos select_combos_;
     // The mouse beside the keyboard: its movements, added up, become the
     // right stick every few milliseconds; left click RT, right click LT.
     input::GamepadState mouse_pad_;

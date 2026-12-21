@@ -114,6 +114,28 @@ int main()
 {
     using namespace lunanx::input;
 
+    // Two physical controllers may hold different buttons at the same time.
+    // The device id and packet number are independent of their inputs, and
+    // unplugging one leaves the other device's sequence untouched.
+    LunaInputEncoder encoder;
+    GamepadState first, second;
+    first.buttons = kA;
+    second.buttons = kB | kDpadLeft;
+    second.left_x = -32767;
+    const auto one = Event(encoder.EncodeGamepad(first), 104);
+    const auto two = Event(encoder.EncodeGamepad(second, 1), 104);
+    assert(!one.count(1) && one.at(2).varint == 1 && one.at(3).varint == kA);
+    assert(two.at(1).varint == 1 && two.at(2).varint == 1 && two.at(3).varint == second.buttons);
+    assert(!two.count(6) && one.at(6).varint == 32767);
+    const auto joined = Event(LunaInputEncoder::EncodeGamepadConnection(1, true), 105);
+    assert(joined.at(1).varint == 1 && !joined.count(2));
+    const auto released = Event(encoder.EncodeGamepad({}, 1), 104);
+    assert(released.at(1).varint == 1 && released.at(2).varint == 2 && !released.count(3));
+    const auto unplugged = Event(LunaInputEncoder::EncodeGamepadConnection(1, false), 105);
+    assert(unplugged.at(1).varint == 1 && unplugged.at(2).varint == 1);
+    assert(Event(encoder.EncodeGamepad(first), 104).at(2).varint == 2);
+    assert(Event(encoder.EncodeGamepad(second, 3), 104).at(1).varint == 3);
+
     // Keys: the browser's KeyboardEvent.key, the location, and the keyboard timing.
     auto key = Event(LunaInputEncoder::EncodeKey("a", KeyLocation::Standard, true), 100);
     assert(std::string(key.at(1).bytes.begin(), key.at(1).bytes.end()) == "a");

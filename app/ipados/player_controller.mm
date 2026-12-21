@@ -185,6 +185,8 @@ struct Playback
     CADisplayLink* _displayLink;
     UIStackView* _statusPanel;
     UIImageView* _launchLogo;
+    UIButton* _cancelLaunch;
+    UIAlertController* _launchConfirmation;
     NSArray<UIView*>* _squares;
     int _launchStage, _launchPulse;
     UILabel* _status;
@@ -192,7 +194,7 @@ struct Playback
     // The on-screen controller, if the settings allow it; hidden while a
     // controller is connected, and with its own show/hide button.
     LunaTouchGamepadView* _touchPad;
-    // The on-screen keyboard (L1 + L2 + R1 + R2), over the controller.
+    // The on-screen keyboard (View + Menu), over the controller.
     LunaGameKeyboardView* _keyboardView;
     std::uint64_t _keyboardRevision;
     BOOL _touchWanted;
@@ -263,7 +265,9 @@ struct Playback
     _hud.hidden = YES;
     [self.view addSubview:_hud];
 
-    _launchLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"LunaONE.png"]];
+    // The white logo of the start screen, without the icon's square.
+    _launchLogo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"LunaONEMark"]];
+    _launchLogo.contentMode = UIViewContentModeScaleAspectFit;
     _launchLogo.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_launchLogo];
     auto cover = [UIImageView new];
@@ -315,12 +319,11 @@ struct Playback
     [NSLayoutConstraint activateConstraints:@[
         [_launchLogo.topAnchor constraintEqualToAnchor:safe.topAnchor constant:15],
         [_launchLogo.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [_launchLogo.widthAnchor constraintEqualToConstant:43],
-        [_launchLogo.heightAnchor constraintEqualToConstant:43],
+        [_launchLogo.widthAnchor constraintEqualToConstant:116],
+        [_launchLogo.heightAnchor constraintEqualToConstant:116 * 232 / 612.0],
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:18],
         [_hud.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
         [_statusPanel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [_statusPanel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
         [_statusPanel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:22],
         [_statusPanel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-22],
     ]];
@@ -330,8 +333,8 @@ struct Playback
     exit.delegate = self;
     [surface.superview addGestureRecognizer:exit];
 
-    // The on-screen controller, above the picture and the launch screen, unless
-    // the settings turned it off: then nothing of it shows, not even its button.
+    // The on-screen controller appears with the first picture, unless the
+    // settings turned it off or a physical controller is connected.
     const auto preferences = lunanx::LoadPlaybackPreferences();
     _touchWanted = YES;
     _padConnected = lunaone::apple::ActiveGamepad() != nil;
@@ -370,6 +373,7 @@ struct Playback
             LunaPlayerController* strongSelf = weakSelf;
             if (strongSelf && strongSelf->_playback) strongSelf->_playback->stream.ToggleKeyboard();
         }];
+        _touchPad.hidden = YES;
         [self.view addSubview:_touchPad];
     }
     _keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:self.view.bounds];
@@ -384,6 +388,30 @@ struct Playback
         return strongSelf->_playback->stream.TouchKeyboard(kPhases[phase & 3], finger, x, y, width, height);
     };
     [self.view addSubview:_keyboardView];
+
+    // Keep the launch action above the gamepad and keyboard, inside the safe area.
+    _cancelLaunch = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration* cancelStyle = [UIButtonConfiguration filledButtonConfiguration];
+    cancelStyle.title = Translated(@"Annuler le lancement du jeu");
+    cancelStyle.baseBackgroundColor = [UIColor colorWithRed:.16 green:.11 blue:.29 alpha:1];
+    cancelStyle.baseForegroundColor = UIColor.whiteColor;
+    cancelStyle.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cancelStyle.contentInsets = NSDirectionalEdgeInsetsMake(10, 20, 10, 20);
+    _cancelLaunch.configuration = cancelStyle;
+    _cancelLaunch.translatesAutoresizingMaskIntoConstraints = NO;
+    [_cancelLaunch addTarget:self action:@selector(confirmCancelLaunch) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_cancelLaunch];
+    auto centerStatus = [_statusPanel.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor];
+    centerStatus.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        [_cancelLaunch.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [_cancelLaunch.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:16],
+        [_cancelLaunch.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
+        [_cancelLaunch.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [_statusPanel.topAnchor constraintGreaterThanOrEqualToAnchor:safe.topAnchor constant:8],
+        [_statusPanel.bottomAnchor constraintLessThanOrEqualToAnchor:_cancelLaunch.topAnchor constant:-8],
+        centerStatus,
+    ]];
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(closePlayer)]];
 }
 
@@ -452,18 +480,21 @@ struct Playback
         const auto mix = std::make_shared<PadMix>();
         _mix = mix;
         _gamepads = std::make_unique<lunaone::apple::GamepadFeed>(
-            [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](const lunanx::input::GamepadState& pad) {
-                if (lunanx::input::ExitStreamChord(pad))
-                {
-                    exitRequested->store(true);
+            [weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](std::size_t slot, std::optional<lunanx::input::GamepadState> state) {
+                if (slot != 0) {
+                    if (const auto playback = weakPlayback.lock()) playback->stream.SetExtraGamepad(slot, state);
                     return;
                 }
                 std::lock_guard lock(mix->lock);
-                mix->physical = pad;
-                if (const auto playback = weakPlayback.lock())
-                    playback->stream.SetGamepad(overlay->Update(mix->Merged()));
+                mix->physical = state.value_or(lunanx::input::GamepadState {});
+                // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+                const auto sent = overlay->Update(mix->Merged());
+                if (overlay->TakeLeave())
+                    exitRequested->store(true);
+                else if (const auto playback = weakPlayback.lock())
+                    playback->stream.SetGamepad(sent);
             });
-        // The on-screen controller: L3 + R3 + RB on it leaves the game too.
+        // The on-screen controller: View + Menu on it work as on a controller.
         [_touchPad setStateHandler:[weakPlayback, overlay = _overlay, exitRequested = _exitRequested, mix](
                                        const lunanx::input::GamepadState& touch) {
             std::lock_guard lock(mix->lock);
@@ -473,14 +504,11 @@ struct Playback
             };
             mix->touch_left_peak = std::max(mix->touch_left_peak, percent(touch.left_x, touch.left_y));
             mix->touch_right_peak = std::max(mix->touch_right_peak, percent(touch.right_x, touch.right_y));
-            const auto merged = mix->Merged();
-            if (lunanx::input::ExitStreamChord(touch))
-            {
+            const auto sent = overlay->Update(mix->Merged());
+            if (overlay->TakeLeave())
                 exitRequested->store(true);
-                return;
-            }
-            if (const auto playback = weakPlayback.lock())
-                playback->stream.SetGamepad(overlay->Update(merged));
+            else if (const auto playback = weakPlayback.lock())
+                playback->stream.SetGamepad(sent);
         }];
         // A paired Apple Watch shows the picture and adds its buttons.
         [LunaWatchMirror.shared beginGame:gameTitle buttons:[weakPlayback, overlay = _overlay, mix](std::uint16_t watch) {
@@ -542,23 +570,25 @@ struct Playback
         [self stopPlaybackWithMessage:message dismiss:NO];
         return;
     }
-    auto controller = lunaone::apple::ActiveGamepad();
-    _controllerSeen = _controllerSeen || controller != nil;
+    auto controller = _gamepads ? _gamepads->Follow(lunaone::apple::ActiveGamepad()) : nil;
+    const bool connected = _gamepads && _gamepads->Connected();
+    _controllerSeen = _controllerSeen || connected;
     // A controller in hand takes over from the on-screen one, which comes back
     // when it disconnects.
-    if ((controller != nil) != _padConnected)
+    if (connected != _padConnected)
     {
-        _padConnected = controller != nil;
+        _padConnected = connected;
         [_touchPad setControlsVisible:_touchWanted && !_padConnected];
     }
-    if (_gamepads)
-        _gamepads->Follow(controller);
+    _playback->stream.SetControllerConnected(connected);
     if (controller) _playback->stream.SetControllerFamily(lunaone::apple::ControllerFamilyOf(controller));
     if (const auto revision = _playback->stream.KeyboardRevision(); revision != _keyboardRevision)
     {
         _keyboardRevision = revision;
         [_keyboardView showKeyboard:_playback->stream.Keyboard()];
     }
+    // Controllers report changes only: View + Menu held still is checked here.
+    if (_overlay && _overlay->TakeLeave()) _exitRequested->store(true);
     if (_exitRequested->load())
     {
         [self closePlayer];
@@ -615,7 +645,9 @@ struct Playback
             if (_presented++ == 0)
             {
                 _firstFrame = now;
-                _statusPanel.hidden = _launchLogo.hidden = YES;
+                _statusPanel.hidden = _launchLogo.hidden = _cancelLaunch.hidden = YES;
+                _touchPad.hidden = NO;
+                [self dismissLaunchConfirmation];
             }
             else
             {
@@ -643,6 +675,51 @@ struct Playback
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
+// Games are wide: an iPhone shows them on its side, even when the library
+// was held upright.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations
+{
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? UIInterfaceOrientationMaskLandscape
+                                                                                  : UIInterfaceOrientationMaskAll;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation
+{
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone
+        ? UIInterfaceOrientationLandscapeRight : [super preferredInterfaceOrientationForPresentation];
+}
+
+- (void)confirmCancelLaunch
+{
+    if (_presented || !_playback || _stopping || self.presentedViewController) return;
+    _launchConfirmation = [UIAlertController alertControllerWithTitle:Translated(@"Annuler le lancement du jeu")
+        message:Translated(@"Êtes-vous sûr ?") preferredStyle:UIAlertControllerStyleAlert];
+    __weak LunaPlayerController* weakSelf = self;
+    [_launchConfirmation addAction:[UIAlertAction actionWithTitle:Translated(@"Non")
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction*) {
+            LunaPlayerController* player = weakSelf;
+            if (player) player->_launchConfirmation = nil;
+        }]];
+    [_launchConfirmation addAction:[UIAlertAction actionWithTitle:Translated(@"Oui")
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+            LunaPlayerController* player = weakSelf;
+            if (!player) return;
+            player->_launchConfirmation = nil;
+            if (!player->_presented && player->_playback && !player->_stopping)
+                [player closePlayer];
+        }]];
+    [self presentViewController:_launchConfirmation animated:YES completion:nil];
+}
+
+- (void)dismissLaunchConfirmation
+{
+    if (_launchConfirmation)
+    {
+        [_launchConfirmation dismissViewControllerAnimated:NO completion:nil];
+        _launchConfirmation = nil;
+    }
+}
+
 - (void)closePlayer
 {
     _endRemoteOnStop = YES;
@@ -665,6 +742,8 @@ struct Playback
     _dismissOnStop = _dismissOnStop || dismiss;
     if (_stopping)
         return;
+    _cancelLaunch.hidden = YES;
+    [self dismissLaunchConfirmation];
     [_displayLink invalidate];
     _displayLink = nil;
     // Stops controller delivery and waits for a handler in progress, so the

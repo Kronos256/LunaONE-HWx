@@ -21,6 +21,8 @@ flowchart LR
 5. **Input.** The controller, or the virtual gamepad on a touch screen, is read every 2 ms and encoded in Luna's input format (Xbox layout), then sent over the WebRTC data channel. Your button options (swap A/B, swap X/Y, invert Y) are applied before sending. A keyboard and a mouse act as one more controller by default (`app/src/input/keyboard_gamepad.cpp`): the arrows and the W A S D places move the left stick, Space is A, and so on; the mouse becomes the right stick after a click. The controller in hand keeps priority. With **Settings › Controller › Keyboard in game › Keyboard and mouse**, keys, mouse buttons, the wheel and mouse movements go over the same channel in the format of Luna's web client instead, and LunaONE captures the mouse when the game asks for it.
 6. **Quality.** The app tells Luna the resolution, frame rate and bitrate range it wants. Luna's servers adapt the stream within that range to your connection.
 
+Portugal already uses the `pt` market with Portuguese selected for Luna and the Spanish Amazon endpoints. Keep `pt` as the stored country when Amazon launches its dedicated store in 2027. Update its entry in `AmazonMarkets()` once the Portuguese marketplace ID, Luna origin and device sign-in endpoints are available and verified. [Amazon's announcement](https://www.aboutamazon.eu/news/company-news/amazon-announces-plans-to-launch-amazon-pt-in-2027)
+
 ## Source layout
 
 | Path | Contents |

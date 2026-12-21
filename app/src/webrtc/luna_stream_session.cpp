@@ -392,7 +392,21 @@ void LunaStreamSession::Stop(bool end_remote_session)
         if (!session_id_.empty())
             client_.TerminateGameSession(std::exchange(session_id_, {}));
         else if (!pending_job_id_.empty())
-            client_.CancelGameSessionJob(std::exchange(pending_job_id_, {}));
+        {
+            const auto job_id = std::exchange(pending_job_id_, {});
+            try
+            {
+                client_.CancelGameSessionJob(job_id);
+            }
+            catch (const std::exception&)
+            {
+                // The server may finish provisioning after our last poll,
+                // before it receives the cancellation request.
+                const auto job = client_.GetGameSessionJob(job_id);
+                if (job.session_id.empty()) throw;
+                client_.TerminateGameSession(job.session_id);
+            }
+        }
     }
     catch (const std::exception&)
     {
@@ -408,11 +422,10 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     // Once the game shows (its input channel open), not on the launch screen.
     if (preferences_.virtual_keyboard && input_open_.load())
     {
-        // The keyboard reads A/B and X/Y as the player set them.
+        // The keyboard reads A/B and X/Y by the letters on the pad.
         std::vector<ui::TypedKey> typed;
         const bool was_open = game_keyboard_.Open();
-        keyboard_capture_ = game_keyboard_.Update(
-            input::ApplyControllerOptions(state, {preferences_.swap_ab, preferences_.swap_xy}),
+        keyboard_capture_ = game_keyboard_.Update(input::ApplyControllerOptions(state, KeyboardButtons()),
             std::chrono::steady_clock::now(), typed);
         QueueTyped(typed);
         if (game_keyboard_.Open() != was_open)
@@ -434,15 +447,39 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     if (look) SaveKeyboardLook(*look);
 }
 
+void LunaStreamSession::SetExtraGamepad(std::size_t slot, std::optional<input::GamepadState> state)
+{
+    if (!slot || slot >= input::kMaxGamepads) return;
+    std::lock_guard lock(mutex_);
+    if (state)
+        state = input::ApplyControllerOptions(*state, {preferences_.swap_ab, preferences_.swap_xy,
+            preferences_.invert_left_y, preferences_.dpad_as_stick, preferences_.stick_sensitivity});
+    extra_gamepads_[slot] = state;
+}
+
 // The controller's options apply to its own reports; the keyboard is read as
 // it is labelled.
 void LunaStreamSession::UpdateGamepad()
 {
-    // While the on-screen keyboard types, the controller stays out of the game.
-    const auto held = keyboard_capture_ ? input::GamepadState {} : controller_pad_;
-    const auto controller = input::ApplyControllerOptions(
-        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y, preferences_.dpad_as_stick,
-               preferences_.stick_sensitivity});
+    // While the on-screen keyboard types, the controller stays out of the game;
+    // View + Menu never reaches it.
+    const auto now = std::chrono::steady_clock::now();
+    auto held = controller_pad_;
+    const auto paired = menu_pair_.Filter(held.buttons, now, keyboard_capture_);
+    // The Select combinations of the settings, for controllers without
+    // sticks: View as they let it through, Menu as the pair filter does.
+    const input::SelectComboOptions combo_options {preferences_.select_stick_clicks,
+                                                   preferences_.select_dpad && preferences_.dpad_as_stick,
+                                                   preferences_.select_face_stick, preferences_.face_buttons_stick};
+    const auto combos = select_combos_.Update(held, combo_options, now, input::FaceLayout::Xbox, keyboard_capture_);
+    held.buttons = combo_options.Any()
+                       ? static_cast<std::uint16_t>((combos.state.buttons & ~input::kStart) | (paired & input::kStart))
+                       : paired;
+    if (keyboard_capture_) held = {};
+    auto controller = input::ApplyControllerOptions(
+        held, {preferences_.swap_ab, preferences_.swap_xy, preferences_.invert_left_y,
+               preferences_.dpad_as_stick && !combos.dpad_buttons, preferences_.stick_sensitivity});
+    if (!keyboard_capture_) controller = input::PushRightStick(controller, combos.right_x, combos.right_y);
     // The keyboard and the mouse together make one more controller.
     auto keyboard = keyboard_pad_.State();
     // Steam, DS4Windows or a controller's keyboard mode can send the D-pad as
@@ -649,8 +686,8 @@ std::optional<ui::GameKeyboardView> LunaStreamSession::Keyboard() const
     std::lock_guard lock(mutex_);
     if (!game_keyboard_.Open())
         return std::nullopt;
-    return game_keyboard_.View(static_cast<input::ControllerFamily>(family_.load()), preferences_.swap_ab,
-                               preferences_.swap_xy);
+    const auto buttons = KeyboardButtons();
+    return game_keyboard_.View(static_cast<input::ControllerFamily>(family_.load()), buttons.swap_ab, buttons.swap_xy);
 }
 
 std::uint64_t LunaStreamSession::KeyboardRevision()
@@ -702,7 +739,7 @@ void LunaStreamSession::ToggleKeyboard()
     game_keyboard_.Toggle();
     std::vector<ui::TypedKey> typed;
     keyboard_capture_ = game_keyboard_.Update(
-        input::ApplyControllerOptions(controller_pad_, {preferences_.swap_ab, preferences_.swap_xy}),
+        input::ApplyControllerOptions(controller_pad_, KeyboardButtons()),
         std::chrono::steady_clock::now(), typed);
     QueueTyped(typed);
     const auto look = KeyboardChanged();
@@ -827,6 +864,10 @@ void LunaStreamSession::Run()
                             " swap_xy=" + (preferences_.swap_xy ? "1" : "0") +
                             " invert_left_y=" + (preferences_.invert_left_y ? "1" : "0") +
                             " dpad_as_stick=" + (preferences_.dpad_as_stick ? "1" : "0") +
+                            " select_stick_clicks=" + (preferences_.select_stick_clicks ? "1" : "0") +
+                            " select_dpad=" + (preferences_.select_dpad ? "1" : "0") +
+                            " select_face_stick=" + (preferences_.select_face_stick ? "1" : "0") +
+                            " face_buttons_stick=" + (preferences_.face_buttons_stick ? "1" : "0") +
                             " keyboard_mode=" + std::to_string(static_cast<int>(preferences_.keyboard_mode)));
         Report("Checking Luna launch eligibility");
         if (client_.IsPinChallengeRequired())
@@ -961,7 +1002,15 @@ void LunaStreamSession::Stream(Connection& connection)
     Report("Connecting to Luna over WebRTC in " + job.region);
 
     input::LunaInputEncoder encoder;
-    input::GamepadState previous;
+    struct PadReport
+    {
+        std::optional<input::GamepadState> previous;
+        bool connected = false;
+        bool announced = false;
+        unsigned connection_repeats = 0, input_repeats = 0;
+        Clock::time_point last_report {}, repeat_after {}, connection_due {};
+    };
+    std::array<PadReport, input::kMaxGamepads> reports;
     bool input_open = false;
     bool client_open = false;
     bool input_ready = false;
@@ -974,9 +1023,6 @@ void LunaStreamSession::Stream(Connection& connection)
     auto last_display = Clock::time_point {};
     auto last_keyframe = Clock::time_point {};
     auto last_picture = Clock::time_point {};
-    auto last_report = Clock::time_point {};
-    unsigned input_repeats = 0;
-    auto repeat_after = Clock::time_point {};
     auto last_motion = Clock::time_point {};
     std::vector<std::vector<std::uint8_t>> repeated_releases;
     auto releases_due = Clock::time_point {};
@@ -1030,29 +1076,57 @@ void LunaStreamSession::Stream(Connection& connection)
         if (!input_ready) return;
         send_keyboard_mouse(now);
         SampleMouseStick(now);
-        input::GamepadState current;
+        input::GamepadSlots current;
         {
             std::lock_guard lock(mutex_);
-            current = gamepad_;
+            // View or Menu waiting for the other, or a short tap ending.
+            if (menu_pair_.Waiting() || select_combos_.Waiting()) UpdateGamepad();
+            current = extra_gamepads_;
+            current[0] = gamepad_;
         }
-        const bool changed = current != previous;
-        const bool repeat = input_repeats && now >= repeat_after;
-        if ((!changed && !repeat && now - last_report < 500ms) ||
-            !connection.Send(kInputChannel, encoder.EncodeGamepad(current)))
-            return;
-        previous = current;
-        last_report = now;
-        gamepad_reports_.fetch_add(1, std::memory_order_relaxed);
-        if (changed)
+        for (std::size_t slot = 0; slot < current.size(); ++slot)
         {
-            gamepad_changes_.fetch_add(1, std::memory_order_relaxed);
-            input_repeats = 2;
-            repeat_after = now + 12ms;
-        }
-        else if (repeat)
-        {
-            --input_repeats;
-            repeat_after = now + 20ms;
+            auto& report = reports[slot];
+            const bool connected = current[slot].has_value();
+            if (connected != report.connected || (!report.announced && connected))
+            {
+                // Release held inputs before unplugging this player's device.
+                if (!connected && !connection.Send(kInputChannel, encoder.EncodeGamepad({}, slot))) continue;
+                if (!connection.Send(kInputChannel, encoder.EncodeGamepadConnection(slot, connected))) continue;
+                report.connected = connected;
+                report.announced = true;
+                report.previous.reset();
+                report.connection_repeats = 2;
+                report.connection_due = now + 20ms;
+            }
+            // The input channel is unordered and can lose packets. Repeat the
+            // connection event and changed states independently for each pad.
+            if (report.connection_repeats && now >= report.connection_due &&
+                connection.Send(kInputChannel, encoder.EncodeGamepadConnection(slot, connected)))
+            {
+                --report.connection_repeats;
+                report.connection_due = now + 40ms;
+                report.last_report = {};
+            }
+            if (!connected) continue;
+            const bool changed = current[slot] != report.previous;
+            const bool repeat = report.input_repeats && now >= report.repeat_after;
+            if ((!changed && !repeat && now - report.last_report < 500ms) ||
+                !connection.Send(kInputChannel, encoder.EncodeGamepad(*current[slot], slot))) continue;
+            report.previous = current[slot];
+            report.last_report = now;
+            gamepad_reports_.fetch_add(1, std::memory_order_relaxed);
+            if (changed)
+            {
+                gamepad_changes_.fetch_add(1, std::memory_order_relaxed);
+                report.input_repeats = 2;
+                report.repeat_after = now + 12ms;
+            }
+            else if (repeat)
+            {
+                --report.input_repeats;
+                report.repeat_after = now + 20ms;
+            }
         }
     };
     auto last_ping = Clock::time_point {};

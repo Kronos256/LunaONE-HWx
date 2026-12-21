@@ -273,7 +273,7 @@ class AudioAndInput
     ~AudioAndInput()
     {
         if (audio_) SDL_CloseAudioDevice(audio_);
-        if (controller_) SDL_GameControllerClose(controller_);
+        slots_.Close();
         if (decoder_) opus_decoder_destroy(decoder_);
         SDL_Quit();
     }
@@ -294,29 +294,15 @@ class AudioAndInput
         }
     }
 
-    GamepadState Read()
+    lunanx::input::GamepadSlots Read()
     {
         SDL_PumpEvents();
-        if (controller_ && !SDL_GameControllerGetAttached(controller_))
-        {
-            SDL_GameControllerClose(controller_);
-            controller_ = nullptr;
-        }
-        if (!controller_ && Clock::now() >= next_scan_)
-        {
-            next_scan_ = Clock::now() + 500ms;
-            for (int i = 0; i < SDL_NumJoysticks() && !controller_; ++i)
-                if (SDL_IsGameController(i) && (controller_ = SDL_GameControllerOpen(i)))
-                    family_ = lunaone::desktop::ControllerFamilyOf(controller_);
-        }
-        if (!controller_) return {};
-        return lunaone::desktop::ReadControllerState(controller_);
+        const auto pads = slots_.Read();
+        if (slots_.First()) family_ = slots_.Family();
+        return pads;
     }
 
-    // A controller is plugged in. Controller thread only.
-    bool Connected() const { return controller_ != nullptr; }
-
-    // The labels printed on the pad read last. Controller thread only.
+    bool Connected() const { return slots_.First() != nullptr; }
     ControllerFamily Family() const { return family_; }
 
   private:
@@ -326,14 +312,13 @@ class AudioAndInput
         self.buffer_.Render({reinterpret_cast<std::int16_t*>(bytes), static_cast<std::size_t>(length) / 2});
     }
 
-    SDL_GameController* controller_{};
+    lunaone::desktop::SdlGamepadSlots slots_;
     ControllerFamily family_ = ControllerFamily::Xbox;
     const int volume_;
     lunanx::audio::PcmBuffer buffer_;
     SDL_AudioDeviceID audio_{};
     OpusDecoder* decoder_ = opus_decoder_create(48000, 2, nullptr);
     std::array<std::int16_t, 5760 * 2> pcm_{};
-    Clock::time_point next_scan_{};
     lunanx::audio::OpusRecovery recovery_;
     bool unpaused_ = false;
 };
@@ -536,7 +521,7 @@ struct Presentation
     std::set<GdkEventSequence*> touch_fingers;
     GdkEventSequence* mouse_finger = nullptr;
     std::atomic<bool> pad_connected{false};
-    // The on-screen keyboard's last revision drawn (L1 + L2 + R1 + R2),
+    // The on-screen keyboard's last revision drawn (View + Menu),
     // whether it shows, the fingers on it, and the left button held on it.
     std::uint64_t keyboard_revision = 0;
     bool keyboard_shown = false, keyboard_click = false;
@@ -699,6 +684,14 @@ void LoseFocus(Presentation& player)
     Capture(player, false);
 }
 
+// A and B as LunaONE's own screens read them: by the letters on the pad.
+lunanx::input::ControllerOptions MenuButtons(lunanx::input::ControllerFamily family)
+{
+    const auto preferences = lunanx::LoadPlaybackPreferences();
+    return lunanx::input::MenuButtons(family == lunanx::input::ControllerFamily::Nintendo, preferences.swap_ab,
+                                      preferences.swap_xy);
+}
+
 // « Oui » leaves, « Non » (the default) stays on the launch screen.
 void ConfirmCancel(Presentation& player)
 {
@@ -708,7 +701,8 @@ void ConfirmCancel(Presentation& player)
         GTK_BUTTONS_NONE, "%s", lunanx::Tr("Annuler le lancement du jeu").c_str());
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog), "%s",
         (lunanx::Tr("Êtes-vous sûr ?") + "\n\n" + lunanx::TrFormat("{} : Oui    {} : Non",
-            {PadButtonName(player.family, PadButton::A), PadButtonName(player.family, PadButton::B)})).c_str());
+            {PadButtonName(player.family, MenuButtons(player.family).swap_ab ? PadButton::B : PadButton::A),
+             PadButtonName(player.family, MenuButtons(player.family).swap_ab ? PadButton::A : PadButton::B)})).c_str());
     gtk_dialog_add_button(GTK_DIALOG(dialog), lunanx::Tr("Non").c_str(), GTK_RESPONSE_NO);
     gtk_dialog_add_button(GTK_DIALOG(dialog), lunanx::Tr("Oui").c_str(), GTK_RESPONSE_YES);
     gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_NO);
@@ -754,7 +748,7 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
     gtk_container_add(GTK_CONTAINER(window), overlay);
     auto canvas = gtk_drawing_area_new();
     gtk_container_add(GTK_CONTAINER(overlay), canvas);
-    auto logo = gtk_image_new_from_icon_name("lunaone", GTK_ICON_SIZE_DIALOG);
+    auto logo = gtk_image_new();
     if (auto image = gdk_pixbuf_new_from_file_at_scale(LogoPath().c_str(), 46, 46, TRUE, nullptr))
     {
         gtk_image_set_from_pixbuf(GTK_IMAGE(logo), image);
@@ -1101,7 +1095,8 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
         std::uint32_t previous = 0;
         while (!stop)
         {
-            auto pad = input.Read();
+            const auto pads = input.Read();
+            auto pad = pads[0].value_or(GamepadState {});
             // The on-screen controller adds its buttons and sticks, and steps
             // aside while a controller is in hand.
             state.pad_connected = input.Connected();
@@ -1109,7 +1104,9 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             if (state.touch) pad = lunanx::input::MergeGamepads(pad, state.touch->State());
             const std::uint32_t pressed = held.buttons & ~previous;
             previous = held.buttons;
-            if (lunanx::input::ExitStreamChord(pad))
+            // LB + RB + View: the technical info; View + Menu held 5 seconds: the game is left.
+            const auto sent = state.overlay.Update(pad);
+            if (state.overlay.TakeLeave())
             {
                 exit_requested = true;
                 return;
@@ -1117,11 +1114,15 @@ void Play(GtkWindow* parent, const lunanx::luna::LunaClient& client, lunanx::lun
             // Launch screen: B asks « Êtes-vous sûr ? », where A answers Oui
             // and B Non. The GTK timer acts on it.
             if (state.launching.load() && (pressed & (lunanx::input::kA | lunanx::input::kB)))
-                state.launch_answer = (pressed & lunanx::input::kA) ? 1 : 2;
+                state.launch_answer =
+                    (lunanx::input::MenuPressed(static_cast<std::uint16_t>(pressed), MenuButtons(state.family)) &
+                     lunanx::input::kA) ? 1 : 2;
             state.family = input.Family();
             if (input.Connected()) session.SetControllerFamily(input.Family());
             session.SetControllerConnected(input.Connected());
-            session.SetGamepad(state.overlay.Update(pad));
+            session.SetGamepad(sent);
+            for (std::size_t slot = 1; slot < pads.size(); ++slot)
+                session.SetExtraGamepad(slot, pads[slot]);
             std::this_thread::sleep_for(2ms);
         }
     });

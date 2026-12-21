@@ -4,6 +4,7 @@
 #include "core/playback_preferences.hpp"
 #include "input/controller_labels.hpp"
 #include "stream/performance_overlay.hpp"
+#include "input/menu_pair_filter.hpp"
 #include "stream/audio/AudioReorderBuffer.hpp"
 #include "stream/audio/PcmBuffer.hpp"
 #include "stream/DecodeQueuePolicy.hpp"
@@ -60,14 +61,43 @@ int main()
         assert(latency_only.size() == tuned.size() - 1 && latency_only.back().title == Tr("Mode faible latence") &&
                latency_only.back().group == Tr("Optimisation vidéo"));
         // Elsewhere, only the keyboard mode, the bitrate mode, the two
-        // sensitivities and the on-screen keyboard say what they do.
+        // sensitivities, the controller without sticks and the on-screen
+        // keyboard say what they do.
         const auto plain = PlaybackChoices(PlaybackPreferences{});
-        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 7);
+        const char* const sticks[] = {"Croix directionnelle pour joystick gauche", "A/B/X/Y pour joystick droit",
+                                      "Select + A/B/X/Y pour joystick droit", "Select + L1/R1 pour L3/R3",
+                                      "Select + croix directionnelle"};
+        assert(std::ranges::count_if(plain, [](const auto& row) { return !row.note.empty(); }) == 12);
         for (const auto& row : plain)
             assert(row.note.empty() || row.title == Tr("Clavier en jeu") || row.title == Tr("Mode de débit") ||
                    row.title == Tr("Sensibilité des joysticks") || row.title == Tr("Sensibilité de la souris") ||
                    row.title == Tr("Clavier virtuel") || row.title == Tr("Taille du clavier virtuel") ||
-                   row.title == Tr("Opacité du clavier virtuel"));
+                   row.title == Tr("Opacité du clavier virtuel") ||
+                   std::ranges::any_of(sticks, [&](const char* title) { return row.title == Tr(title); }));
+        // « Manette sans joysticks »: five rows in this order, right after
+        // the buttons and sticks, each saying what it does, all off at first.
+        {
+            const auto first = std::ranges::find_if(plain, [&](const auto& choice) { return choice.title == Tr(sticks[0]); });
+            assert(first != plain.end() && first != plain.begin() && std::prev(first)->group == Tr("Boutons et joysticks"));
+            for (std::size_t i = 0; i < std::size(sticks); ++i)
+            {
+                const auto& row = *(first + static_cast<std::ptrdiff_t>(i));
+                assert(row.title == Tr(sticks[i]) && row.section == PlaybackSection::Controller &&
+                       row.group == Tr("Manette sans joysticks") && row.selected == 0 && !row.note.empty());
+            }
+            PlaybackPreferences value;
+            for (std::size_t i = 0; i < std::size(sticks); ++i) (first + static_cast<std::ptrdiff_t>(i))->apply(value, 1);
+            // A/B/X/Y and Select + A/B/X/Y as the right stick exclude each
+            // other: the last one turned on stays.
+            assert(value.dpad_as_stick && !value.face_buttons_stick && value.select_face_stick &&
+                   value.select_stick_clicks && value.select_dpad);
+            (first + 1)->apply(value, 1);
+            assert(value.face_buttons_stick && !value.select_face_stick);
+            (first + 1)->apply(value, 0);
+            assert(!value.face_buttons_stick && !value.select_face_stick);
+            assert(std::ranges::none_of(plain, [](const auto& choice) { return choice.section == PlaybackSection::Advanced &&
+                                                                               choice.title.find("A/B/X/Y") != std::string::npos; }));
+        }
         // The sensitivities: 25 to 200 %, 100 % at first, the mouse's only
         // with the keyboard and mouse in game.
         for (const char* title : {"Sensibilité des joysticks", "Sensibilité de la souris"})
@@ -126,14 +156,6 @@ int main()
     // Field 5 (wire type 2) carries the profile name, as LunaNX sends it.
     assert(with_profile.find(std::string("\x2a\x14") + "dynamic-downsampling") != std::string::npos);
     assert(with_profile.size() == message.size() + 22);
-    // L3 + R3 + R1 leaves the game; two of the three or the former chord do not.
-    constexpr auto sticks = static_cast<std::uint16_t>(input::kLeftThumb | input::kRightThumb);
-    assert(!input::ExitStreamChord({input::kStart | input::kRightShoulder, 0, 255}));
-    assert(!input::ExitStreamChord({sticks}));
-    assert(!input::ExitStreamChord({static_cast<std::uint16_t>(input::kLeftThumb | input::kRightShoulder)}));
-    assert(input::ExitStreamChord({static_cast<std::uint16_t>(sticks | input::kRightShoulder)}));
-    assert(input::ExitStreamChord({static_cast<std::uint16_t>(sticks | input::kRightShoulder | input::kA)}));
-
     // Controller options: each swap is separate, the left stick Y axis flips.
     input::GamepadState face{static_cast<std::uint16_t>(input::kA | input::kX | input::kStart)};
     face.left_y = 1200;
@@ -191,14 +213,16 @@ int main()
     automatic_mode.height = 720;
     automatic_mode.mbps = 5;
     const auto unknown = PlaybackDisplay(automatic_mode);
-    assert(unknown.height == 1080 && unknown.fps == 60 && unknown.max_bitrate == 25'000'000 &&
+    assert(unknown.height == 1080 && unknown.fps == 30 && unknown.max_bitrate == 25'000'000 &&
            unknown.start_bitrate == unknown.max_bitrate);
     // The automatic mode uses « Qualité maximale » but keeps the low floor.
     assert(unknown.min_bitrate == 4'000'000);
+    // 1080p at 30 FPS by default, even on a 120 Hz screen; 720p at 30 FPS on
+    // a small one.
     SetDeviceDisplay({1964, 120});
-    assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 60);
+    assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 30);
     SetDeviceDisplay({768, 60});
-    assert(PlaybackDisplay(automatic_mode).height == 720);
+    assert(PlaybackDisplay(automatic_mode).height == 720 && PlaybackDisplay(automatic_mode).fps == 30);
     SetDeviceDisplay({2160, 30});
     assert(PlaybackDisplay(automatic_mode).height == 1080 && PlaybackDisplay(automatic_mode).fps == 30);
     // A custom choice keeps its own values whatever the screen.
@@ -306,8 +330,8 @@ int main()
         assert(custom.touch_layout.empty());
     }
     auto changed = rows_settings;
-    row("Images par seconde").apply(changed, 0);
-    assert(!changed.automatic && changed.fps == 30 && changed.height == 1080 && changed.mbps == 25 &&
+    row("Images par seconde").apply(changed, 1);
+    assert(!changed.automatic && changed.fps == 60 && changed.height == 1080 && changed.mbps == 25 &&
            changed.priority == PlaybackPriority::Maximum);
     row("Profil de qualité").apply(changed, 0);
     assert(changed.automatic);
@@ -332,11 +356,15 @@ int main()
     assert(input::ControllerFamilyFromName("Pro Controller") == ControllerFamily::Nintendo);
     assert(input::ControllerFamilyFromName("Xbox Wireless Controller") == ControllerFamily::Xbox);
     assert(input::ControllerFamilyFromVendor(0x054c) == ControllerFamily::PlayStation);
-    assert(input::ExitChordName(ControllerFamily::Xbox) == "LS + RS + RB");
-    assert(input::ExitChordName(ControllerFamily::PlayStation) == "L3 + R3 + R1");
-    assert(input::KeyboardChordName(ControllerFamily::Xbox) == "LB + LT + RB + RT");
-    assert(input::KeyboardChordName(ControllerFamily::PlayStation) == "L1 + L2 + R1 + R2");
-    assert(input::KeyboardChordName(ControllerFamily::Nintendo) == "L + ZL + R + ZR");
+    assert(input::ExitChordName(ControllerFamily::Xbox) == "View + ☰ (5 s)");
+    assert(input::ExitChordName(ControllerFamily::PlayStation) == "Share + Options (5 s)");
+    assert(input::ExitChordName(ControllerFamily::Nintendo) == "(−) + (+) (5 s)");
+    assert(input::OverlayChordName(ControllerFamily::Xbox) == "LB + RB + View");
+    assert(input::OverlayChordName(ControllerFamily::PlayStation) == "L1 + R1 + Share");
+    assert(input::OverlayChordName(ControllerFamily::Nintendo) == "L + R + (−)");
+    assert(input::KeyboardChordName(ControllerFamily::Xbox) == "View + ☰");
+    assert(input::KeyboardChordName(ControllerFamily::PlayStation) == "Share + Options");
+    assert(input::KeyboardChordName(ControllerFamily::Nintendo) == "(−) + (+)");
     assert(input::PadButtonName(ControllerFamily::PlayStation, input::PadButton::A) == "✕");
     assert(Tr("Infos techniques en jeu") != "" && TrFormat("Quitter une partie : {}", {"LS + RS + RB"}).find("RB") != std::string::npos);
     assert(LaunchStage("Preparing WebRTC and measuring Luna regions") == 1);
@@ -396,9 +424,11 @@ int main()
     assert(pcm.Render(output) == 0 && pcm.Underruns() == 1);
     pcm.Submit(block);
     assert(pcm.Render(output) == 0 && pcm.Underruns() == 1);
-    // After an underrun, half of the 30 ms target is enough to resume.
+    // After an underrun, half of the 30 ms target is enough to resume, and
+    // playback fades in from the silence instead of clicking back.
     pcm.Submit(block);
-    assert(pcm.Render(output) == output.size() && output.front() == 99);
+    assert(pcm.Render(output) == output.size() && output.front() == 0 && output[1] == 0);
+    assert(output[64] > 0 && output[64] < 99 && output[128] == 99 && output.back() == 99);
 
     for (int i = 0; i < 3; ++i) pcm.Render(output);
     assert(pcm.Underruns() == 2 && pcm.TargetMs() == 50);
@@ -420,7 +450,30 @@ int main()
         assert(pcm.Render(output) == output.size());
     assert(pcm.Underruns() == underruns);
 
-    const auto stable = PlaybackDisplay({1080, 25, PlaybackPriority::Stable});
+    // A long stall then its burst overflows the buffer: playback jumps once
+    // to the newest audio, and both joins are smooth instead of clicking.
+    {
+        audio::PcmBuffer burst(30);
+        for (int i = 0; i < 40; ++i) burst.Submit(block);
+        assert(burst.Dropped() == 6);
+        std::vector<std::int16_t> heard_pcm;
+        assert(burst.Render(output) == output.size());
+        heard_pcm.insert(heard_pcm.end(), output.begin(), output.end());
+        std::array<std::int16_t, 960> other;
+        other.fill(-99);
+        burst.Submit(other);
+        // Only the target and the new packet are left: 40 ms.
+        for (int i = 0; i < 4; ++i)
+        {
+            assert(burst.Render(output) == output.size());
+            heard_pcm.insert(heard_pcm.end(), output.begin(), output.end());
+        }
+        assert(heard_pcm.back() == -99 && burst.Render(output) == 0);
+        for (std::size_t i = 2; i < heard_pcm.size(); ++i)
+            assert(std::abs(heard_pcm[i] - heard_pcm[i - 2]) <= 4);
+    }
+
+    const auto stable =PlaybackDisplay({1080, 25, PlaybackPriority::Stable});
     assert(stable.start_bitrate == 6'500'000 && stable.max_bitrate == 10'000'000);
     const auto automatic = PlaybackDisplay({720, 25, PlaybackPriority::Automatic, 30});
     assert(automatic.start_bitrate == 15'000'000 && automatic.max_bitrate == 25'000'000);
@@ -441,18 +494,70 @@ int main()
                 assert(qr.dark[y * qr.size + x] == 0);
     assert(ui::MakeDeviceQr("http://insecure").size == 0);
 
-    PerformanceOverlay overlay;
-    input::GamepadState pad{};
-    pad.buttons = input::kLeftThumb;
-    assert(overlay.Update(pad).buttons == input::kLeftThumb);
-    pad.buttons |= input::kRightThumb;
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    pad.buttons = input::kRightThumb;
-    assert(overlay.Update(pad).buttons == 0 && overlay.Visible());
-    overlay.Update({});
-    pad.buttons |= input::kLeftThumb;
-    assert(overlay.Update(pad).buttons == 0 && !overlay.Visible());
+    // LB + RB + View: the technical info, the three kept from the game until
+    // let go. View + Menu held 5 seconds: leave once; they still reach the
+    // session, which opens the keyboard when they are let go sooner.
+    {
+        using OverlayClock = PerformanceOverlay::Clock;
+        const auto t0 = OverlayClock::time_point {} + std::chrono::hours(1);
+        PerformanceOverlay overlay;
+        input::GamepadState pad{};
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder;
+        assert(overlay.Update(pad, t0).buttons == pad.buttons && !overlay.Visible());
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder | input::kBack | input::kA;
+        assert(overlay.Update(pad, t0).buttons == input::kA && overlay.Visible());
+        pad.buttons = input::kLeftShoulder;
+        assert(overlay.Update(pad, t0).buttons == 0 && overlay.Visible());
+        assert(overlay.Update({}, t0).buttons == 0);
+        pad.buttons = input::kBack;
+        assert(overlay.Update(pad, t0).buttons == input::kBack && overlay.Visible());
+        overlay.Update({}, t0);
+        // Again: hidden.
+        pad.buttons = input::kLeftShoulder | input::kRightShoulder | input::kBack;
+        assert(overlay.Update(pad, t0).buttons == 0 && !overlay.Visible());
+        overlay.Update({}, t0);
+        // View + Menu: through, and a leave after 5 seconds only, once.
+        pad.buttons = input::kBack | input::kStart;
+        assert(overlay.Update(pad, t0 + std::chrono::seconds(10)).buttons == pad.buttons && !overlay.Visible());
+        assert(!overlay.TakeLeave(t0 + std::chrono::milliseconds(14900)));
+        assert(overlay.TakeLeave(t0 + std::chrono::seconds(15)) && !overlay.Visible());
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(16)));
+        assert(overlay.Update(pad, t0 + std::chrono::seconds(16)).buttons == pad.buttons);
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(30)));
+        // Let go before 5 seconds: no leave.
+        overlay.Update({}, t0 + std::chrono::seconds(31));
+        overlay.Update(pad, t0 + std::chrono::seconds(32));
+        overlay.Update({}, t0 + std::chrono::seconds(36));
+        assert(!overlay.TakeLeave(t0 + std::chrono::seconds(40)));
+    }
+
+    // View and Menu wait for each other before reaching the game: together,
+    // never; alone, a moment late, or as a short tap when let go sooner.
+    {
+        using input::MenuPairFilter;
+        const auto t0 = MenuPairFilter::Clock::time_point {} + std::chrono::hours(1);
+        const auto ms = [&](int n) { return t0 + std::chrono::milliseconds(n); };
+        MenuPairFilter filter;
+        const std::uint16_t menu = input::kStart, view = input::kBack, a = input::kA;
+        assert(filter.Filter(menu | a, ms(0), false) == a && filter.Waiting());
+        assert(filter.Filter(menu | a, ms(50), false) == a);
+        assert(filter.Filter(menu, ms(100), false) == menu && !filter.Waiting());
+        assert(filter.Filter(0, ms(200), false) == 0);
+        // A tap.
+        assert(filter.Filter(view, ms(300), false) == 0);
+        assert(filter.Filter(0, ms(330), false) == view && filter.Waiting());
+        assert(filter.Filter(0, ms(400), false) == 0 && !filter.Waiting());
+        // Together: never, until both are up.
+        assert(filter.Filter(view, ms(500), false) == 0);
+        assert(filter.Filter(view | menu, ms(540), false) == 0 && !filter.Waiting());
+        assert(filter.Filter(menu, ms(2000), false) == 0);
+        assert(filter.Filter(0, ms(2100), false) == 0);
+        assert(filter.Filter(0, ms(2200), false) == 0);
+        // Pressed while captured (the keyboard open): never.
+        assert(filter.Filter(view, ms(3000), true) == 0);
+        assert(filter.Filter(view, ms(3200), false) == 0);
+        assert(filter.Filter(0, ms(3300), false) == 0 && !filter.Waiting());
+    }
 
     luna::Game hero; hero.title = "Featured"; hero.asin = "1"; hero.image_landscape = "cover";
     luna::Game first; first.title = "Ranking"; first.asin = "2";

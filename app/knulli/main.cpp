@@ -14,6 +14,7 @@
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "core/runtime_journal.hpp"
+#include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
 
 #include <SDL.h>
@@ -270,9 +271,10 @@ class Handheld final : public lunanx::ui::SceneHost
         knulli::Play(screen, client, game);
     }
 
-    // No sticks for L3 + R3 + RB on these handhelds.
-    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START (1 s)"; }
-    std::string OverlayShortcut(lunanx::input::ControllerFamily) override { return "SELECT + START"; }
+    // The handheld's own names for View + Menu.
+    std::string ExitShortcut(lunanx::input::ControllerFamily) override { return "MENU / SELECT + START (5 s)"; }
+    std::string OverlayShortcut(lunanx::input::ControllerFamily) override { return "L1 + R1 + SELECT"; }
+    std::string KeyboardShortcut(lunanx::input::ControllerFamily) override { return "SELECT + START"; }
     // A USB keyboard and mouse also play, as on a computer.
     bool KeyboardInGame() override { return true; }
     // A software decoder, and a small 4:3 screen: the interface 20 % larger.
@@ -288,8 +290,9 @@ class Handheld final : public lunanx::ui::SceneHost
     bool ArtworkCacheChoice() override { return true; }
     bool Fullscreen() override { return true; }
     void SetFullscreen(bool) override {}
-    // No web browser: the sign-in uses the QR code, scanned with a phone.
-    void OpenUrl(const std::string&) override {}
+    // KNULLI hands the sign-in over to a phone via the QR code.
+    bool OpenUrl(const std::string&) override { return false; }
+    bool SignInActions() override { return false; }
     void Quit() override { running_ = false; }
 
     std::string SystemStatus() override
@@ -401,12 +404,13 @@ class Handheld final : public lunanx::ui::SceneHost
             controller_ = nullptr;
         }
         if (controller_) return;
-        for (int i = 0; i < SDL_NumJoysticks() && !controller_; ++i)
-            if (SDL_IsGameController(i) && (controller_ = SDL_GameControllerOpen(i)))
-            {
-                family_ = lunaone::desktop::ControllerFamilyOf(controller_);
-                leave_.Reset();
-            }
+        // A pad SDL and EmulationStation do not know gets a generic mapping.
+        if (const int index = lunaone::desktop::FindGamepad();
+            index >= 0 && (controller_ = SDL_GameControllerOpen(index)))
+        {
+            family_ = lunaone::desktop::HandheldFamilyOf(controller_);
+            leave_.Reset();
+        }
     }
 
     void Handle(const SDL_Event& event)
@@ -581,19 +585,16 @@ class Handheld final : public lunanx::ui::SceneHost
             std::shared_ptr<knulli::Bitmap> picture;
             try
             {
-                const auto host = address.substr(8, address.find('/', 8) - 8);
-                if (address.starts_with("https://") &&
-                    (host.ends_with(".media-amazon.com") || host.ends_with(".images-amazon.com")))
+                // From the disk cache on the SD card, or downloaded and kept there.
+                const auto bytes = lunanx::ui::ImageBytes(address);
+                if (!bytes.empty())
                 {
-                    const auto response = lunanx::HttpClient {}.Get(address, "LunaONE", {}, 3, 8);
-                    if (response.status_code == 200 && response.body.size() < 8 * 1024 * 1024)
-                    {
-                        auto bitmap = knulli::DecodeImage(response.body);
-                        // Large artwork is kept at most at the screen's size.
-                        if (bitmap.width > 1280)
-                            bitmap = knulli::Resize(bitmap, 1280, std::max(1, bitmap.height * 1280 / bitmap.width));
-                        if (bitmap.width > 0) picture = std::make_shared<knulli::Bitmap>(std::move(bitmap));
-                    }
+                    auto bitmap = knulli::DecodeImage(bytes);
+                    // Large artwork is kept at most at the screen's size.
+                    if (bitmap.width > 1280)
+                        bitmap = knulli::Resize(bitmap, 1280, std::max(1, bitmap.height * 1280 / bitmap.width));
+                    if (bitmap.width > 0) picture = std::make_shared<knulli::Bitmap>(std::move(bitmap));
+                    else lunanx::ui::ForgetImage(address);
                 }
             }
             catch (const std::exception&) {}

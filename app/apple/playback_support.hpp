@@ -31,24 +31,24 @@ std::string ButtonLabel(GCController* controller, lunanx::input::PadButton butto
 class GamepadFeed
 {
   public:
-    using Sink = std::function<void(const lunanx::input::GamepadState&)>;
+    using Sink = std::function<void(std::size_t, std::optional<lunanx::input::GamepadState>)>;
     explicit GamepadFeed(Sink sink);
     ~GamepadFeed();
     GamepadFeed(const GamepadFeed&) = delete;
     GamepadFeed& operator=(const GamepadFeed&) = delete;
 
-    // Main thread. Follows the active controller and returns whether one is attached.
-    bool Follow(GCController* controller);
+    // Main thread. Keep each connected controller in its existing player slot.
+    GCController* Follow(GCController* preferred);
+    bool Connected() const;
 
   private:
-    void Detach();
+    void Detach(std::size_t slot);
 
     struct Delivery;
     std::shared_ptr<Delivery> delivery_;
     dispatch_queue_t queue_;
-    GCController* controller_ = nil;
-    dispatch_queue_t previous_queue_ = nil;
-    bool started_ = false;
+    std::array<GCController*, lunanx::input::kMaxGamepads> controllers_ {};
+    std::array<dispatch_queue_t, lunanx::input::kMaxGamepads> previous_queues_ {};
 };
 bool Present(AVSampleBufferDisplayLayer* layer, CVImageBufferRef image);
 void FetchLaunchCover(const std::string& address, void (^completion)(NSData*));

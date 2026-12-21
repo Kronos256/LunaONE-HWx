@@ -80,12 +80,22 @@ struct PlaybackPreferences
     bool invert_left_y = false;
     // The D-pad moves the left stick: for handhelds without sticks.
     bool dpad_as_stick = false;
+    // Select (View) combinations for controllers without sticks, in a game
+    // (input/select_combos.hpp): Select + LB / RB click the sticks, Select +
+    // D-pad gives the real D-pad while the D-pad is the left stick, and
+    // Select + A / B / X / Y push the right stick.
+    bool select_stick_clicks = false;
+    bool select_dpad = false;
+    bool select_face_stick = false;
+    // The other way round: A / B / X / Y push the right stick, and Select +
+    // A / B / X / Y are the buttons. Turning one on turns the other off.
+    bool face_buttons_stick = false;
     // In a game, the keyboard acts as a controller (arrows and ZQSD move,
     // Space is A…), beside a connected controller, which keeps priority; or
     // every key and the mouse go to the game as they are, for the games made
     // for them; or, by default, whichever the game accepts.
     KeyboardMode keyboard_mode = KeyboardMode::Automatic;
-    // On-screen keyboard shown and hidden with L1 + L2 + R1 + R2.
+    // On-screen keyboard shown and hidden with View + Menu (Select + Start).
     bool virtual_keyboard = true;
     // Its size and opacity in percent, and where it was moved: x from the
     // left (0) to the right (100), y from the top (0) to the bottom (100) of
@@ -95,7 +105,7 @@ struct PlaybackPreferences
     int keyboard_x = 50;
     int keyboard_y = 100;
     // The « ABC » button of the on-screen controller, which opens that
-    // keyboard. Hidden, L1 + L2 + R1 + R2 still opens and closes it.
+    // keyboard. Hidden, View + Menu still opens and closes it.
     bool keyboard_button = true;
     // Opacities of the show/hide button of the on-screen controller and of
     // « ABC ». At 0 % they are out of sight but still answer a finger.

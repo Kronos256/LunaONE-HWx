@@ -10,6 +10,7 @@
 #include "core/update_check.hpp"
 #include "core/runtime_journal.hpp"
 #include "luna/luna_client.hpp"
+#include "scene_bridge.hpp"
 #include "ui/device_qr.hpp"
 #include "ui/image_url_policy.hpp"
 #include "ui/library_sections.hpp"
@@ -421,9 +422,16 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeP
 {
     try
     {
-        RequireClient();
-        if (index < 0 || static_cast<std::size_t>(index) >= visible.size())
-            throw std::runtime_error("Ce jeu ne figure plus dans les résultats.");
+        // -1: the game the library screen opened (scene_bridge.cpp).
+        const LunaClient* scene_client = nullptr;
+        Game scene_game;
+        const bool from_scene = index < 0 && SceneGame(scene_client, scene_game);
+        if (!from_scene)
+        {
+            RequireClient();
+            if (index < 0 || static_cast<std::size_t>(index) >= visible.size())
+                throw std::runtime_error("Ce jeu ne figure plus dans les résultats.");
+        }
         Job job(env, listener);
         if (job.Cancelled())
             return;
@@ -459,7 +467,7 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeP
             bool on;
             ~Resume() { if (on) StartExploring(env); }
         } after{env, resume};
-        Play(*client, visible[index], window.get(), settings, decoder, [&] { return job.Cancelled(); },
+        Play(from_scene ? *scene_client : *client, from_scene ? scene_game : visible[index], window.get(), settings, decoder, [&] { return job.Cancelled(); },
              [&](const auto& message) { job.Status(message); }, [&](const auto& message) { job.Metrics(message); });
     }
     catch (const std::exception& error) { Throw(env, error); }
@@ -623,6 +631,16 @@ std::mutex update_mutex;
 lunanx::UpdateInfo last_update;
 }
 
+namespace lunaone::android
+{
+// The update the library found, which nativeDownloadUpdate then downloads.
+void RememberUpdate(lunanx::UpdateInfo update)
+{
+    std::lock_guard lock(update_mutex);
+    last_update = std::move(update);
+}
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_app_lunacore_android_MainActivity_nativeCheckUpdates(
     JNIEnv* env, jclass, jstring installed)
 {
@@ -720,9 +738,12 @@ extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeR
 }
 
 extern "C" JNIEXPORT void JNICALL Java_app_lunacore_android_MainActivity_nativeInput(
-    JNIEnv*, jclass, jint buttons, jint left, jint right, jint lx, jint ly, jint rx, jint ry)
+    JNIEnv*, jclass, jint slot, jboolean connected, jint buttons, jint left, jint right, jint lx, jint ly, jint rx, jint ry)
 {
-    SetPhysicalGamepad({static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
+    const lunanx::input::GamepadState state {static_cast<std::uint16_t>(buttons), static_cast<std::uint8_t>(left), static_cast<std::uint8_t>(right),
                   static_cast<std::int16_t>(lx), static_cast<std::int16_t>(ly),
-                  static_cast<std::int16_t>(rx), static_cast<std::int16_t>(ry)});
+                  static_cast<std::int16_t>(rx), static_cast<std::int16_t>(ry)};
+    if (slot == 0) SetPhysicalGamepad(connected ? state : lunanx::input::GamepadState {});
+    else if (slot > 0) lunaone::android::UpdateExtraGamepad(static_cast<std::size_t>(slot),
+        connected ? std::optional(state) : std::nullopt);
 }
